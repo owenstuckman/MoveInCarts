@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+/*
+ * Virginia Tech brand palette.
+ * Chicago Maroon and Burnt Orange are the primaries; Hokie Stone grays carry
+ * the surfaces. Status colors are chosen to stay distinguishable next to
+ * maroon/orange rather than fighting them.
+ */
+@theme {
+  --color-maroon-50: #f7eef1;
+  --color-maroon-100: #ecd6de;
+  --color-maroon-300: #c07c92;
+  --color-maroon-500: #861f41;
+  --color-maroon-600: #6f1936;
+  --color-maroon-700: #58142b;
+  --color-maroon-900: #300b18;
+
+  --color-orange-vt: #e5751f;
+  --color-orange-light: #f6b26b;
+  --color-orange-dark: #b85a12;
+
+  --color-stone-50: #f4f5f5;
+  --color-stone-100: #e8eaea;
+  --color-stone-200: #c9d1d3;
+  --color-stone-400: #9aa0a1;
+  --color-stone-500: #75787b;
+  --color-stone-700: #4a4d4f;
+  --color-stone-900: #26282a;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+}
+
+html,
+body {
+  background: var(--color-stone-50);
+  color: var(--color-stone-900);
+}
+
+/* The scan box owns keyboard focus all day; make that state unmistakable. */
+.scan-input:focus {
+  outline: 3px solid var(--color-orange-vt);
+  outline-offset: 2px;
+}
+
+@keyframes flash-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.flash-in {
+  animation: flash-in 140ms ease-out;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}
