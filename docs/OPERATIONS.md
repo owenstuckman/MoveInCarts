@@ -1,31 +1,61 @@
 # Operations
 
+## Pre-deploy check
+
+```bash
+npm run test:smoke && npm run build
+```
+
+The smoke test exercises the real desk logic against a scratch database
+(including the two-desks-at-once collisions and the timezone boundaries) and
+cleans up after itself. The build type-checks. Both should be clean before you
+push.
+
 ## Deploying to Vercel
 
 1. **Create a database.** Vercel dashboard → Storage → Create → Postgres (this
    provisions Neon). Any Neon project works too.
 2. **Set the environment variable.** `DATABASE_URL` = the **pooled** connection
    string, the one whose host contains `-pooler`. Set it for Production and
-   Preview. Optionally set `NEXT_PUBLIC_OVERDUE_MINUTES` (default `90`).
+   Preview.
 3. **Deploy.** Import the repo; the defaults are correct — no build command or
-   output directory to configure.
-4. **Verify.** Open `/carts`. If it loads, the schema was created on first
+   output directory to configure. Node 20+ (Vercel's default is fine).
+4. **Verify.** Open `/carts`. If it loads, the schema created itself on first
    request. `npm run db:setup` with `DATABASE_URL` exported locally does the
    same thing ahead of time.
 
-> **The most important check:** with `DATABASE_URL` unset, the app falls back to
-> the local embedded database *without complaining*. On a deployment that means
-> data written to a lambda's ephemeral filesystem, disappearing between
-> invocations. If carts vanish after a few minutes in production, this is why.
+The build itself never touches the database — every page is dynamic — so a
+missing `DATABASE_URL` shows up at runtime, not as a build failure.
+
+### Environment variables
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | **yes, in any deployment** | — | Pooled Postgres connection. Without it a deployment refuses to start. |
+| `NEXT_PUBLIC_OVERDUE_MINUTES` | no | `90` | Minutes before a cart is flagged. Red is always double. |
+| `NEXT_PUBLIC_DISPLAY_TIME_ZONE` | no | `America/New_York` | Zone all timestamps render in. |
+| `NEXT_PUBLIC_LIVE_REFRESH_MS` | no | `15000` | How often a screen picks up other desks' work. |
+| `ALLOW_LOCAL_DB` | no | unset | Escape hatch to run a **local** production build on the embedded database. Never set in a deployment. |
+
+> **On the missing-`DATABASE_URL` case.** Without it the app would fall back to
+> an embedded per-instance database — data on a lambda's ephemeral disk, a
+> different copy per instance, nothing shared between devices, everything lost
+> between invocations. Rather than appear to work, a deployed build now throws
+> on startup with a message saying exactly this. If a deploy 500s immediately
+> after going live, check that variable first.
 
 ### Before the first real shift
 
 ```bash
-npm run seed:clear     # against the production DATABASE_URL
+DATABASE_URL="<production url>" npm run seed:clear -- --force
 ```
 
 The sample data is invented, but it is indistinguishable from real data in the
 CSV. Clear it before anyone scans a real badge.
+
+`--force` is required whenever `DATABASE_URL` is set, because both seed commands
+delete every cart and transaction. Without it they refuse and name the host they
+would have wiped.
 
 ## Setting up the fleet
 
@@ -78,17 +108,47 @@ nothing and it's a backup.
 
 ## Multiple desks
 
-Several laptops can run against the same deployment simultaneously. The database
-enforces that a cart can't be checked out twice, so the second desk to scan the
-same cart gets "Cart 14 is already checked out" rather than a silent
-double-issue. Each desk's board refreshes on its own writes; reload to pick up
-another desk's.
+Any number of laptops, tablets, or phones can run against the same deployment at
+once. They all talk to the one Postgres database — there is no per-device state
+and nothing to pair or sync manually. Open the URL and start scanning.
+
+**How current each screen is.** Every desk re-reads the server every 15 seconds,
+so another desk's checkout or return shows up within about that long. A screen
+also refreshes the instant it's brought back to the foreground, and immediately
+after its own actions. The refresh is skipped while someone is typing into the
+name or phone field, so a half-finished checkout is never disturbed.
+
+**When two desks collide.** Correctness doesn't depend on the refresh. The
+database itself enforces that a cart can only be out once:
+
+- Two desks check out cart 14 at the same moment → one succeeds, the other is
+  told "Cart 14 is already checked out." No double-issue, ever.
+- Two desks return the same cart → one records the return, the other is told
+  "That cart was already returned." Exactly one RETURN row lands in the CSV.
+- A desk presses **Return** on a row another desk already cleared → same
+  message, and the board corrects itself on refresh.
+
+So a slightly stale board can produce a harmless error message, never a wrong
+record.
+
+**Times agree across devices.** All timestamps render in campus time regardless
+of how each device's clock or locale is set, so two desks never disagree about
+when a cart went out.
+
+> **Testing this locally doesn't work.** The embedded development database is
+> single-process: two `npm run dev` instances against the same `./.pgdata` will
+> not error, but they will silently not see each other's writes. To rehearse a
+> multi-desk setup, point both at a real `DATABASE_URL` — a free Neon database
+> is enough.
 
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| Data disappears after a few minutes in production | `DATABASE_URL` not set — running on the ephemeral local store | Set it in Vercel, redeploy |
+| Deploy 500s on every page, logs say "DATABASE_URL is not set" | Exactly what it says — the guard is doing its job | Set `DATABASE_URL` in Vercel, redeploy |
+| Two devices show different carts | They're not on the same database — one is running locally, or `DATABASE_URL` differs per environment | Confirm both load the same deployment URL and that Production and Preview both have the variable |
+| Another desk's checkout hasn't appeared | Screens refresh every ~15s | Wait, or switch tabs away and back to force it |
+| Timestamps look hours off | `NEXT_PUBLIC_DISPLAY_TIME_ZONE` set to the wrong zone | Unset it for Eastern, or set the correct zone |
 | "Cart 14 isn't in the system" | Cart never added, or the number has a prefix/padding difference | Add it under Carts; check `007` vs `7` |
 | "Cart 14 is already checked out" | It's genuinely out, possibly from another desk | Return it from the Out now board first |
 | "That cart was already returned" | Double scan, or another desk got there first | Nothing to do — it's returned |
@@ -103,4 +163,5 @@ another desk's.
 1. Export the full CSV with no filters, and store it wherever Housing keeps
    records.
 2. Leave the database as-is until that export is confirmed good.
-3. Next year: `npm run seed:clear`, then re-add the fleet.
+3. Next year: `npm run seed:clear -- --force` against the production database,
+   then re-add the fleet.

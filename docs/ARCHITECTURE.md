@@ -127,23 +127,45 @@ Undo button appears in the flash banner and nowhere else.
 - Writes call `revalidatePath` on the server and `router.refresh()` on the
   client. The first invalidates the cache, the second re-renders the current
   view.
+- `LiveRefresh` polls `router.refresh()` every 15 seconds on `/` and `/carts`
+  so a desk sees other desks' work. It stands down while the tab is hidden or
+  while a form field other than the scan box has focus, and fires immediately
+  when a hidden tab becomes visible. See
+  [DECISIONS.md](DECISIONS.md#polling-not-realtime).
+- All displayed times are pinned to `DISPLAY_TIME_ZONE`, never the host's local
+  zone, so server renders (UTC on Vercel) and client renders agree with each
+  other and across devices.
 
 ## Database connection
 
 `src/db/index.ts` picks a driver at runtime:
 
 - **`DATABASE_URL` set** → `@neondatabase/serverless` over HTTP. One round trip
-  per statement, no pool to leak across lambda invocations.
+  per statement, no pool to leak across lambda invocations. Every instance and
+  every device shares this one database; that is the whole multi-desk story.
 - **unset** → `@electric-sql/pglite`, real Postgres compiled to WASM, persisted
-  to `./.pgdata`.
+  to `./.pgdata`. Development only, and **single-process**: two processes on one
+  data directory won't error and won't see each other's writes.
+- **unset while deployed** (`VERCEL=1`, or `NODE_ENV=production` without
+  `ALLOW_LOCAL_DB=1`) → startup throws, rather than serving an app backed by
+  disposable per-instance storage. See
+  [DECISIONS.md](DECISIONS.md#fail-fast-on-missing-database-url).
 
 Both are the Postgres dialect, so the same SQL, the same schema, and the same
 Drizzle query builder work in both. The connection is cached in a module-level
 promise; a failed connection is *not* cached, so the next request retries.
 
 Schema creation is a list of idempotent `CREATE ... IF NOT EXISTS` statements in
-`src/db/bootstrap.ts`, executed once per connection. Each entry must be a single
-statement — the Neon HTTP driver rejects multi-statement queries.
+`src/db/bootstrap.ts`. Each entry must be a single statement — the Neon HTTP
+driver rejects multi-statement queries.
+
+`ensureSchema` probes `to_regclass('public.transactions')` first and skips the
+DDL entirely once the tables exist, so a warm database costs one cheap query per
+cold start instead of seven DDL round trips. On a brand-new database several
+serverless instances can run the DDL simultaneously; `IF NOT EXISTS` alone
+doesn't cover that, because concurrent catalog writes surface as
+duplicate-object or "tuple concurrently updated" errors. Those are caught and
+treated as success — the loser of the race ends up with the same schema.
 
 `src/db/schema.ts` mirrors the same shape in Drizzle for type inference and
 query building. **The two must be kept in sync by hand.** That is the price of
@@ -165,10 +187,12 @@ src/
     OutCartsBoard.tsx       live board, ticking durations
     StatCards.tsx           available / out / overdue / total
     CartManager.tsx         single add, batch add, fleet list
+    LiveRefresh.tsx         cross-device polling
   db/
     index.ts                driver selection + bootstrap
     schema.ts               Drizzle table definitions
     bootstrap.ts            idempotent DDL
+    errors.ts               Postgres error classification (unwraps `.cause`)
   lib/
     actions.ts              all writes (Server Actions)
     queries.ts              all reads
@@ -179,4 +203,18 @@ src/
 scripts/
   setup-db.ts               create schema on a fresh database
   seed-sample.ts            demo data / wipe (development only)
+  smoke-test.ts             end-to-end checks against a scratch database
 ```
+
+## A note on error handling
+
+Drizzle wraps driver errors in a `DrizzleQueryError` whose message is the failed
+SQL, so the Postgres SQLSTATE lives on `.cause`. Reading `error.code` off what
+Drizzle throws always yields `undefined` — and because the classification then
+returns `false`, the error propagates instead of being handled. In this codebase
+that meant a second desk checking out an already-issued cart got a crashed page
+instead of "Cart 5 is already checked out."
+
+`src/db/errors.ts` walks the cause chain. Use `isUniqueViolation` and
+`isConcurrentDdlRace` from there rather than inspecting errors inline; both
+paths are covered by `npm run test:smoke`.

@@ -44,6 +44,7 @@ const TONE = {
 export function OutCartsBoard({ checkouts }: { checkouts: OpenCheckout[] }) {
   const router = useRouter();
   const [now, setNow] = useState(() => Date.now());
+  const [notice, setNotice] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   useEffect(() => {
@@ -106,6 +107,15 @@ export function OutCartsBoard({ checkouts }: { checkouts: OpenCheckout[] }) {
           </span>
         </div>
       </div>
+
+      {notice && (
+        <p
+          role="status"
+          className="flash-in border-b border-red-200 bg-red-50 px-5 py-2 text-sm text-red-700"
+        >
+          {notice}
+        </p>
+      )}
 
       <ul className="divide-y divide-stone-100">
         {rows.map(({ checkout, minutes, severity }) => {
@@ -176,7 +186,10 @@ export function OutCartsBoard({ checkouts }: { checkouts: OpenCheckout[] }) {
                 disabled={pending}
                 onClick={() =>
                   startTransition(async () => {
-                    await returnCart(checkout.transactionId);
+                    const result = await returnCart(checkout.transactionId);
+                    // Another desk may have returned this cart since this
+                    // board was rendered; say so rather than failing silently.
+                    setNotice(result.ok ? null : result.error);
                     router.refresh();
                   })
                 }

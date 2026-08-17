@@ -4,6 +4,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 import { getDb } from "@/db";
+import { isUniqueViolation } from "@/db/errors";
 import { carts, transactions } from "@/db/schema";
 import {
   formatPhone,
@@ -318,11 +319,4 @@ export async function deleteCart(cartId: number): Promise<ActionResult<null>> {
   await db.delete(carts).where(eq(carts.id, cartId));
   refresh();
   return { ok: true, data: null };
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  const code = (error as { code?: string } | null)?.code;
-  if (code === "23505") return true;
-  const message = error instanceof Error ? error.message : String(error);
-  return /duplicate key|unique constraint/i.test(message);
 }

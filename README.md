@@ -74,10 +74,35 @@ timestamp_iso, timestamp_local, linked_checkout_id, duration_minutes
 without any row-pairing on the spreadsheet side. `timestamp_local` is Eastern
 time for humans; `timestamp_iso` is UTC for machines.
 
-## Overdue thresholds
+## Multiple desks
 
-Default 90 minutes to flag, 180 to escalate. Change with
-`NEXT_PUBLIC_OVERDUE_MINUTES` (the escalation is always double).
+Every device points at the same deployment and the same database — nothing to
+pair, nothing to sync by hand. Screens re-read the server every 15 seconds (and
+immediately when a tab is brought back to the foreground), so one desk's
+checkout shows up on the others within about that long.
+
+Correctness doesn't rely on that refresh. The database enforces that a cart can
+only be out once, so if two desks scan the same cart at the same moment, one
+succeeds and the other is told "Cart 14 is already checked out." Same for
+returns. A stale board can produce an error message; it can't produce a wrong
+record.
+
+All timestamps render in campus time (`America/New_York`) rather than each
+device's local zone, so two desks never disagree about when a cart went out.
+
+> Multi-device behavior **can't be tested against the local development
+> database** — it's single-process, and two `npm run dev` instances silently
+> won't see each other's writes. Point them at a real `DATABASE_URL` instead.
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | — | Pooled Postgres connection. **Required in any deployment**; a deployed build refuses to start without it. |
+| `NEXT_PUBLIC_OVERDUE_MINUTES` | `90` | Minutes before a cart is flagged. The red threshold is always double. |
+| `NEXT_PUBLIC_DISPLAY_TIME_ZONE` | `America/New_York` | Zone all timestamps render in. |
+| `NEXT_PUBLIC_LIVE_REFRESH_MS` | `15000` | How often a screen picks up other desks' work. |
+| `ALLOW_LOCAL_DB` | unset | Run a *local* production build against the embedded database. Never set in a deployment. |
 
 ## Sample data
 
@@ -85,19 +110,36 @@ Default 90 minutes to flag, 180 to escalate. Change with
 overdue thresholds, one student holding two carts, 14 completed trips, and one
 retired cart. Every name, ID, and phone number in it is invented.
 
-**Before production: `npm run seed:clear`.** It truncates both tables, so never
-point it at a database holding real records.
+**Before production: `npm run seed:clear`.** It truncates both tables. When
+`DATABASE_URL` is set, both seed commands refuse unless you add `--force`
+(`npm run seed:clear -- --force`) — so a reflexive `seed:sample` can't wipe a
+move-in day's records.
 
 ## Deploying to Vercel
 
 1. Create a Postgres database (Vercel Postgres or Neon).
-2. Set `DATABASE_URL` to the **pooled** connection string.
+2. Set `DATABASE_URL` to the **pooled** connection string, for Production *and*
+   Preview.
 3. Deploy. The schema creates itself on first request; `npm run db:setup` does
    it ahead of time if you'd rather.
 
-With `DATABASE_URL` unset the app silently uses the local embedded database —
-fine for a laptop, wrong for a deployment. `docs/OPERATIONS.md` has the
-move-in-day runbook.
+Nothing else to configure — no build command, no output directory. The build
+never touches the database, so a missing `DATABASE_URL` surfaces at runtime as
+an explicit startup error rather than a build failure or, worse, an app that
+appears to work while writing to per-instance disposable storage.
+
+`docs/OPERATIONS.md` has the move-in-day runbook.
+
+## Tests
+
+```bash
+npm run test:smoke
+```
+
+Drives the real check-out desk logic against a throwaway database and deletes it
+afterward: fleet intake, scan routing, both collision cases, undo, the fleet
+rules, CSV shape, and timezone boundaries. Takes a few seconds and needs no
+setup. Run it before deploying.
 
 ## Documentation
 

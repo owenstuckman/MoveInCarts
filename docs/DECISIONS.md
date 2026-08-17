@@ -131,6 +131,91 @@ actual Postgres, so the same SQL and the same schema run in both places.
 WASM bundle isn't webpack-processed, and one `as unknown as AppDatabase` cast to
 reconcile the two driver types behind a single interface.
 
+**And one sharp edge worth knowing:** PGlite is a single-process database. Two
+Node processes can open the same `./.pgdata` directory without error, and they
+will not see each other's writes — verified, not theorised. So *multi-device
+behaviour cannot be tested against the local fallback*; it needs a real
+`DATABASE_URL`. This is also why the missing-`DATABASE_URL` guard exists: on
+serverless, "multiple processes on one data directory" is the default state.
+
+---
+
+## A deployment without `DATABASE_URL` fails loudly {#fail-fast-on-missing-database-url}
+
+**Decision.** `getDb()` throws on startup if `DATABASE_URL` is unset and the
+process looks deployed (`VERCEL=1`, or `NODE_ENV=production` without an explicit
+`ALLOW_LOCAL_DB=1` opt-out).
+
+**Why.** The embedded fallback is the right default locally and catastrophic in
+production, and the failure is invisible: the app *works*. Carts check out,
+returns record, the board updates. But each serverless instance has its own
+copy on its own ephemeral disk, so data vanishes between invocations and two
+devices see two different databases. That is the exact failure a move-in desk
+cannot detect until the CSV comes back empty.
+
+A crash on boot with an actionable message is strictly better than an app that
+appears to work and loses a day of records.
+
+**Cost.** `npm run start` against a production build locally now needs
+`ALLOW_LOCAL_DB=1`. The build itself is unaffected — all pages are dynamic, so
+nothing connects to the database at build time.
+
+---
+
+## Polling, not realtime {#polling-not-realtime}
+
+**Decision.** Each open screen calls `router.refresh()` every 15 seconds
+(`LiveRefresh`) rather than subscribing to database changes over a WebSocket or
+SSE.
+
+**Why.** Multiple desks have to see each other's work, or two staff issue the
+same cart and the board lies about what's on the rack. But the freshness
+requirement is loose — a checkout appearing within fifteen seconds is
+indistinguishable from instant, at a desk where the transaction itself takes a
+minute. Meanwhile the *correctness* requirement is already met somewhere better:
+the database rejects a double-issue outright, so a stale board causes a clear
+error message, never a wrong record.
+
+Given that, realtime buys very little and costs a lot on Vercel — serverless
+functions don't hold long-lived connections, so it means a third-party realtime
+service or Neon's logical replication, plus reconnect handling, for a
+five-week-a-year application.
+
+Polling is skipped while the tab is hidden and while someone is typing in a
+form field other than the scan box, and fires immediately when a backgrounded
+tab is brought forward.
+
+**Cost.** Up to 15 seconds of staleness, and a request per screen per interval
+(negligible: a handful of desks). The refresh interval is
+`NEXT_PUBLIC_LIVE_REFRESH_MS` if that trade needs adjusting.
+
+---
+
+## Displayed times are pinned to one timezone {#pinned-display-timezone}
+
+**Decision.** Every rendered timestamp uses `DISPLAY_TIME_ZONE`
+(`America/New_York` by default), never the server's or the viewer's local zone.
+Ledger date filters resolve their day boundaries in that zone too.
+
+**Why.** Vercel runs functions in UTC. Server-rendered times would have read
+four hours ahead during move-in — "cart went out at 9:33 PM" for a 5:33 PM
+checkout. Worse, times rendered on the client (the Out now board) would have
+used the device's zone, so a laptop set to Pacific and one set to Eastern would
+disagree about the same cart, and a server-rendered page and a client-rendered
+one would disagree *on the same screen*.
+
+Date filters have the same problem one level down: "from 2026-08-16" parsed as
+UTC midnight starts the day at 8pm the previous evening in Blacksburg, so a
+day's export quietly includes the evening before and drops its own last hours.
+
+**Cost.** A deployment somewhere other than Eastern time must set
+`NEXT_PUBLIC_DISPLAY_TIME_ZONE`. That's the correct knob — the alternative,
+per-viewer local time, is what produces two devices that disagree.
+
+Note that `zonedInstant` measures the UTC offset on a second-aligned instant
+before applying it, because `Intl` only resolves to whole seconds; skipping that
+pushed `23:59:59.999` a full second into the next day.
+
 ---
 
 ## No migration tool {#no-migration-tool}

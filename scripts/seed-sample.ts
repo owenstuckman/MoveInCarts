@@ -32,6 +32,32 @@ const PEOPLE = [
 const minutesAgo = (minutes: number) =>
   new Date(Date.now() - minutes * 60_000);
 
+/**
+ * Both entry points here destroy data, and `DATABASE_URL` being set means the
+ * target is a real deployment's database rather than a laptop's scratch store.
+ * Require an explicit --force there so a muscle-memory `npm run seed:sample`
+ * can't wipe a move-in day's records.
+ */
+function guardRemoteTarget(command: string) {
+  const url = process.env.DATABASE_URL;
+  if (!url || process.argv.includes("--force")) return;
+
+  const host = (() => {
+    try {
+      return new URL(url).host;
+    } catch {
+      return "the configured database";
+    }
+  })();
+
+  console.error(
+    `Refusing to ${command} ${host}: DATABASE_URL points at a real database ` +
+      `and this deletes every cart and transaction.\n` +
+      `If that is genuinely what you want, re-run with --force.`,
+  );
+  process.exit(1);
+}
+
 async function clear() {
   const db = await getDb();
   await db.execute(sql`DELETE FROM transactions`);
@@ -155,7 +181,10 @@ async function seed() {
   console.log("Remove this data before production: npm run seed:clear");
 }
 
-const run = process.argv.includes("--clear") ? clear : seed;
+const clearing = process.argv.includes("--clear");
+guardRemoteTarget(clearing ? "clear" : "reseed");
+
+const run = clearing ? clear : seed;
 
 run().then(
   () => process.exit(0),

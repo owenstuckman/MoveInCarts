@@ -2,11 +2,14 @@
   "name": "movein-carts",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=20.9.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint",
+    "test:smoke": "tsx scripts/smoke-test.ts",
     "db:setup": "tsx scripts/setup-db.ts",
     "seed:sample": "tsx scripts/seed-sample.ts",
     "seed:clear": "tsx scripts/seed-sample.ts --clear"

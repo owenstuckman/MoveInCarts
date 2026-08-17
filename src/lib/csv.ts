@@ -1,4 +1,10 @@
-import { getOutTimestamps, listTransactions, type LedgerFilters } from "@/lib/queries";
+import { DISPLAY_TIME_ZONE } from "@/lib/config";
+import {
+  getOutTimestamps,
+  listTransactions,
+  type LedgerFilters,
+} from "@/lib/queries";
+import { zonedInstant } from "@/lib/time";
 
 const HEADERS = [
   "transaction_id",
@@ -53,7 +59,11 @@ export async function buildTransactionsCsv(
         cell(row.studentName),
         cell(row.phone),
         cell(row.createdAt.toISOString()),
-        cell(row.createdAt.toLocaleString("en-US", { timeZone: "America/New_York" })),
+        cell(
+          row.createdAt.toLocaleString("en-US", {
+            timeZone: DISPLAY_TIME_ZONE,
+          }),
+        ),
         cell(row.linkedOutId),
         cell(duration),
       ].join(","),
@@ -72,13 +82,14 @@ export function filtersFromParams(params: URLSearchParams): LedgerFilters {
   const kind = params.get("kind");
   const search = params.get("q");
 
+  // Day boundaries are campus-local, not server-local — see `zonedInstant`.
   if (from) {
-    const date = new Date(`${from}T00:00:00`);
-    if (!Number.isNaN(date.getTime())) filters.from = date;
+    const date = zonedInstant(from, "00:00:00");
+    if (date) filters.from = date;
   }
   if (to) {
-    const date = new Date(`${to}T23:59:59.999`);
-    if (!Number.isNaN(date.getTime())) filters.to = date;
+    const date = zonedInstant(to, "23:59:59.999");
+    if (date) filters.to = date;
   }
   if (kind === "OUT" || kind === "RETURN") filters.kind = kind;
   if (search?.trim()) filters.search = search.trim();

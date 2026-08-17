@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { LiveRefresh } from "@/components/LiveRefresh";
 import { OutCartsBoard } from "@/components/OutCartsBoard";
 import { ScanConsole } from "@/components/ScanConsole";
 import { StatCards } from "@/components/StatCards";
@@ -20,6 +21,7 @@ export default async function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      <LiveRefresh />
       <StatCards stats={stats} overdue={overdue} />
 
       <ScanConsole />

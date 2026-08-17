@@ -1,4 +1,8 @@
-import { CRITICAL_MINUTES, OVERDUE_MINUTES } from "@/lib/config";
+import {
+  CRITICAL_MINUTES,
+  DISPLAY_TIME_ZONE,
+  OVERDUE_MINUTES,
+} from "@/lib/config";
 
 export type Severity = "ok" | "warn" | "critical";
 
@@ -25,9 +29,14 @@ export function formatDuration(minutes: number): string {
   return remHours ? `${days}d ${remHours}h` : `${days}d`;
 }
 
-/** Local wall-clock time, e.g. "2:41 PM". */
+/**
+ * Campus wall-clock time, e.g. "2:41 PM". Pinned to DISPLAY_TIME_ZONE so a
+ * server render (UTC on Vercel) and a client render agree, and so two desks
+ * show the same number regardless of how their laptops are set.
+ */
 export function formatClock(date: Date): string {
   return date.toLocaleTimeString("en-US", {
+    timeZone: DISPLAY_TIME_ZONE,
     hour: "numeric",
     minute: "2-digit",
   });
@@ -35,11 +44,61 @@ export function formatClock(date: Date): string {
 
 export function formatDateTime(date: Date): string {
   return date.toLocaleString("en-US", {
+    timeZone: DISPLAY_TIME_ZONE,
     month: "short",
     day: "numeric",
     hour: "numeric",
     minute: "2-digit",
   });
+}
+
+/**
+ * Resolves a calendar date in DISPLAY_TIME_ZONE to a real instant. Used for
+ * ledger date filters: "from 2026-08-16" has to mean midnight in Blacksburg,
+ * not midnight UTC, or a filtered export silently loses the evening's returns.
+ */
+export function zonedInstant(
+  isoDate: string,
+  timeOfDay: string,
+  timeZone: string = DISPLAY_TIME_ZONE,
+): Date | null {
+  const naive = new Date(`${isoDate}T${timeOfDay}Z`);
+  if (Number.isNaN(naive.getTime())) return null;
+
+  // Two-pass: read what that instant looks like in the target zone, then shift
+  // by the difference to land on the intended wall-clock time. Intl only
+  // resolves to whole seconds, so the offset is measured on a second-aligned
+  // instant and applied to the full-precision one — otherwise "23:59:59.999"
+  // comes back a second late and the filter swallows the next day.
+  const alignedMs = Math.floor(naive.getTime() / 1000) * 1000;
+  const aligned = new Date(alignedMs);
+
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hour12: false,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    })
+      .formatToParts(aligned)
+      .map((part) => [part.type, part.value]),
+  ) as Record<string, string>;
+
+  const asUtc = Date.UTC(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour) % 24,
+    Number(parts.minute),
+    Number(parts.second),
+  );
+
+  const offset = asUtc - alignedMs;
+  return new Date(naive.getTime() - offset);
 }
 
 /** Fraction of the overdue budget used, clamped for use as a bar width. */

@@ -16,11 +16,21 @@ rebuilt around a scanner-first workflow and an append-only ledger.
 ```bash
 npm run dev          # http://localhost:3000 — uses embedded Postgres, no setup
 npm run build        # production build (also type-checks)
+npm run test:smoke   # end-to-end checks against a throwaway database
 npm run seed:sample  # load demo fleet + live checkouts + history
 npm run seed:clear   # wipe all carts and transactions
 npm run db:setup     # create schema on DATABASE_URL (or the local store)
 npx tsc --noEmit     # type-check alone
 ```
+
+There is no lint script: `next lint` was removed in Next 16 and no ESLint
+config was added in its place. `tsc --noEmit` and the build are the gate.
+
+**Run `npm run test:smoke` after touching `actions.ts`, `queries.ts`, the
+schema, or anything in `src/lib/time.ts`.** It drives the real Server Actions
+against a scratch database and covers the paths that are awkward to check by
+hand — double check-out, double return, undo, CSV shape, and the timezone
+boundaries. It refuses to run when `DATABASE_URL` is set.
 
 ## Architecture in one paragraph
 
@@ -55,8 +65,24 @@ non-alphanumeric character because scanners bracket payloads with control
 characters. Compare IDs only after normalizing.
 
 **Sample data is not production data.** `scripts/seed-sample.ts` is invented and
-must be cleared before real use. It also truncates both tables — never run it
-against a database with real records.
+must be cleared before real use. It truncates both tables, and refuses to run
+against a set `DATABASE_URL` without `--force`. Don't weaken that guard.
+
+**Never render a timestamp in the host's local zone.** Use `formatClock` /
+`formatDateTime` from `@/lib/time`, which pin to `DISPLAY_TIME_ZONE`. Vercel
+runs in UTC and each device has its own locale, so a bare `toLocaleString()`
+produces a page that disagrees with itself and with the next desk over. Date
+filter boundaries go through `zonedInstant` for the same reason.
+
+**Multiple desks share one database, and the screens poll.** `LiveRefresh`
+calls `router.refresh()` every 15s on `/` and `/carts`. Anything added to those
+pages must tolerate re-rendering mid-shift without losing client state or focus.
+Correctness never rests on the poll — the partial unique index does that — so
+new mutations need a real database-level guard, not a read-then-write check.
+
+**The embedded dev database is single-process.** Two processes on one `.pgdata`
+silently diverge. Multi-device behavior can only be tested against a real
+`DATABASE_URL`.
 
 ## Conventions
 
@@ -64,6 +90,10 @@ against a database with real records.
 - Server Actions return `ActionResult<T>` (`{ok: true, data}` / `{ok: false, error}`)
   rather than throwing. Errors are shown to staff, so write them as instructions
   ("Add it under Carts first"), not as diagnostics.
+- Classify Postgres errors with the helpers in `src/db/errors.ts`, never by
+  reading `error.code` directly. Drizzle wraps driver errors, so the SQLSTATE
+  sits on `.cause` and a naive check silently fails open — turning an expected
+  "already checked out" result into a crashed page.
 - Money-free tabular numbers use `tabular-nums`; cart numbers and IDs are always
   rendered in a fixed-width context so a line of them scans visually.
 - Virginia Tech palette lives in `@theme` in `src/app/globals.css`. Use
@@ -71,6 +101,8 @@ against a database with real records.
 
 ## Deployment
 
-Vercel. Set `DATABASE_URL` to a Vercel Postgres/Neon pooled connection string;
-with it unset the app falls back to an embedded local database, which is correct
-for development and wrong for production. See `docs/OPERATIONS.md`.
+Vercel. Set `DATABASE_URL` to a Vercel Postgres/Neon pooled connection string.
+With it unset the app falls back to an embedded local database — correct for
+development, and refused outright when `VERCEL=1` or `NODE_ENV=production`
+(override locally with `ALLOW_LOCAL_DB=1`). See `docs/OPERATIONS.md` for the
+full variable table and the move-in-day runbook.

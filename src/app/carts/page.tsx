@@ -1,4 +1,5 @@
 import { CartManager } from "@/components/CartManager";
+import { LiveRefresh } from "@/components/LiveRefresh";
 import { listCarts } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
@@ -8,6 +9,7 @@ export default async function CartsPage() {
 
   return (
     <div className="space-y-5">
+      <LiveRefresh />
       <div>
         <h1 className="text-2xl font-bold text-stone-900">Carts</h1>
         <p className="text-sm text-stone-500">
