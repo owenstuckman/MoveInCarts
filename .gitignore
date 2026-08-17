@@ -10,3 +10,4 @@ next-env.d.ts
 
 # Local embedded database (dev only)
 .pgdata/
+.env*
