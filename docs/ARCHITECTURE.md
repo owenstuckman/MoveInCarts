@@ -35,8 +35,9 @@ Two tables.
 | column       | notes                                                |
 | ------------ | ---------------------------------------------------- |
 | `id`         | surrogate key                                        |
-| `number`     | what's painted on the cart; unique; what staff type  |
+| `number`     | what's painted on the cart; unique; what staff pick  |
 | `active`     | `false` = retired (broken, lost); keeps its history  |
+| `building`   | residence hall it's staged at; null = untagged       |
 | `notes`      | free text, e.g. "sticky front-left wheel"            |
 | `created_at` |                                                      |
 
@@ -51,12 +52,16 @@ a row here. This is the record of the season and the thing the CSV exports.
 | `student_id`     | normalized: alphanumerics only, uppercased                    |
 | `student_name`   | typed by staff                                                |
 | `phone`          | stored formatted, `(540) 555-0142`                            |
+| `building`       | the cart's building **at the time of this transaction**        |
 | `linked_out_id`  | on a `RETURN` row: the `OUT` row it closes                    |
 | `closed`         | on an `OUT` row: `false` while the cart is out                |
 | `created_at`     | when it happened                                              |
 
 Student contact details are denormalized onto each transaction on purpose —
-see [DECISIONS.md](DECISIONS.md#no-students-table).
+see [DECISIONS.md](DECISIONS.md#no-students-table). `building` is denormalized
+for the same reason and is written by `checkoutCart` from the cart's current
+tag, then carried forward onto the RETURN row; see
+[DECISIONS.md](DECISIONS.md#buildings).
 
 ### The central invariant
 
@@ -85,14 +90,27 @@ expressible; a boolean the return path flips is. It's redundant with
 
 1. `ScanConsole` submits the raw scanner payload to `resolveScan`.
 2. `normalizeStudentId` strips control characters and prefixes.
-3. The ledger is queried for open checkouts under that ID.
+3. The ledger is queried for open checkouts under that ID — across every
+   building, never scoped by the desk's filter.
 4. The result decides the UI: `return` (one or many) or `checkout`.
 5. On `checkout`, `lastKnownStudent` supplies name and phone from that student's
    most recent transaction, so a repeat visitor is a two-field confirmation
-   rather than a full retype.
+   rather than a full retype. The cart number is then picked from
+   `listAvailableCarts()` rather than typed blind.
 
 The client never tells the server what the scan *means*. That's the whole point:
 staff cannot put the desk into the wrong mode.
+
+### Choosing a cart
+
+`listAvailableCarts()` returns active carts with no open checkout. It backs the
+datalist in `ScanConsole` and is refreshed by the same 15-second poll as the
+rest of the page.
+
+It is a snapshot, not a lock. Between render and submit another desk can take a
+cart, so `checkoutCart` still validates and the partial unique index still
+decides. The picker exists to keep typos and already-out carts off the common
+path — see [DECISIONS.md](DECISIONS.md#cart-picker).
 
 ### A return
 
@@ -159,9 +177,19 @@ Schema creation is a list of idempotent `CREATE ... IF NOT EXISTS` statements in
 `src/db/bootstrap.ts`. Each entry must be a single statement — the Neon HTTP
 driver rejects multi-statement queries.
 
-`ensureSchema` probes `to_regclass('public.transactions')` first and skips the
-DDL entirely once the tables exist, so a warm database costs one cheap query per
-cold start instead of seven DDL round trips. On a brand-new database several
+`ensureSchema` runs `SCHEMA_PROBE` first and skips the DDL entirely once the
+schema is current, so a warm database costs one cheap query per cold start
+instead of a dozen DDL round trips.
+
+That probe checks for the **most recently added column**, not merely that the
+tables exist. Columns added after the first release ship as
+`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` entries in the same list, and a probe
+that only asked "does `transactions` exist?" would short-circuit on an
+already-deployed database and skip them — leaving a live database one column
+behind the code that queries it. Whenever a column is added, repoint
+`SCHEMA_PROBE` at it.
+
+On a brand-new database several
 serverless instances can run the DDL simultaneously; `IF NOT EXISTS` alone
 doesn't cover that, because concurrent catalog writes surface as
 duplicate-object or "tuple concurrently updated" errors. Those are caught and
@@ -183,10 +211,11 @@ src/
     api/export/route.ts     CSV download
     globals.css             Tailwind v4 + VT palette tokens
   components/
-    ScanConsole.tsx         the scan box and its three modes
+    ScanConsole.tsx         the scan box, its three modes, the cart picker
     OutCartsBoard.tsx       live board, ticking durations
     StatCards.tsx           available / out / overdue / total
-    CartManager.tsx         single add, batch add, fleet list
+    CartManager.tsx         single add, batch add, building tagging, fleet list
+    BuildingFilter.tsx      URL-backed building selector
     LiveRefresh.tsx         cross-device polling
   db/
     index.ts                driver selection + bootstrap

@@ -1,13 +1,15 @@
 "use client";
 
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 import {
   addCart,
   addCartsBatch,
+  assignBuilding,
   deleteCart,
   setCartActive,
+  setCartBuilding,
 } from "@/lib/actions";
 import { parseCartSpec } from "@/lib/parse";
 import type { CartRow } from "@/lib/queries";
@@ -15,21 +17,40 @@ import { formatDuration, minutesSince } from "@/lib/time";
 
 type Notice = { tone: "ok" | "error"; text: string } | null;
 
-export function CartManager({ carts }: { carts: CartRow[] }) {
+export function CartManager({
+  carts,
+  buildings,
+}: {
+  carts: CartRow[];
+  buildings: string[];
+}) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [notice, setNotice] = useState<Notice>(null);
   const [filter, setFilter] = useState("");
+  const [buildingFilter, setBuildingFilter] = useState("");
 
   const visible = useMemo(() => {
     const needle = filter.trim().toLowerCase();
-    if (!needle) return carts;
-    return carts.filter(
-      (cart) =>
+    return carts.filter((cart) => {
+      if (buildingFilter) {
+        const hall = cart.building ?? "";
+        const matches =
+          buildingFilter === "__none"
+            ? hall === ""
+            : hall.toLowerCase() === buildingFilter.toLowerCase();
+        if (!matches) return false;
+      }
+      if (!needle) return true;
+      return (
         cart.number.toLowerCase().includes(needle) ||
-        (cart.outTo ?? "").toLowerCase().includes(needle),
-    );
-  }, [carts, filter]);
+        (cart.building ?? "").toLowerCase().includes(needle) ||
+        (cart.outTo ?? "").toLowerCase().includes(needle)
+      );
+    });
+  }, [carts, filter, buildingFilter]);
+
+  const untagged = carts.filter((cart) => !cart.building).length;
 
   function run(work: () => Promise<Notice>) {
     startTransition(async () => {
@@ -40,6 +61,15 @@ export function CartManager({ carts }: { carts: CartRow[] }) {
 
   return (
     <div className="space-y-6">
+      {/* One shared list of known buildings, referenced by every building
+          input on this page — the batch form, the bulk assigner, and each
+          row's inline editor. */}
+      <datalist id="known-buildings">
+        {buildings.map((building) => (
+          <option key={building} value={building} />
+        ))}
+      </datalist>
+
       {notice && (
         <div
           role="status"
@@ -55,23 +85,54 @@ export function CartManager({ carts }: { carts: CartRow[] }) {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <BatchAdd pending={pending} onRun={run} />
-        <SingleAdd pending={pending} onRun={run} />
+        <div className="space-y-4">
+          <SingleAdd pending={pending} onRun={run} buildings={buildings} />
+          <AssignBuilding pending={pending} onRun={run} buildings={buildings} />
+        </div>
       </div>
+
+      {untagged > 0 && buildings.length > 0 && (
+        <p className="rounded-lg border border-orange-200 bg-orange-50 px-4 py-2.5 text-sm text-orange-dark">
+          {untagged} cart{untagged === 1 ? " has" : "s have"} no building yet —
+          {untagged === 1 ? " it" : " they"} won&apos;t appear under any
+          building filter on the desk.
+        </p>
+      )}
 
       <section className="rounded-xl border border-stone-200 bg-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 px-5 py-3">
           <h2 className="text-base font-bold">
             Fleet
             <span className="ml-2 text-sm font-normal text-stone-500">
-              {carts.length} carts
+              {visible.length === carts.length
+                ? `${carts.length} carts`
+                : `${visible.length} of ${carts.length} carts`}
             </span>
           </h2>
-          <input
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-            placeholder="Filter by cart or name"
-            className="w-56 rounded-md border border-stone-300 px-3 py-1.5 text-sm focus:border-maroon-500 focus:outline-none"
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {(buildings.length > 0 || untagged > 0) && (
+              <select
+                value={buildingFilter}
+                onChange={(event) => setBuildingFilter(event.target.value)}
+                aria-label="Filter by building"
+                className="rounded-md border border-stone-300 px-3 py-1.5 text-sm focus:border-maroon-500 focus:outline-none"
+              >
+                <option value="">All buildings</option>
+                {buildings.map((building) => (
+                  <option key={building} value={building}>
+                    {building}
+                  </option>
+                ))}
+                {untagged > 0 && <option value="__none">No building</option>}
+              </select>
+            )}
+            <input
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+              placeholder="Filter by cart, building, name"
+              className="w-56 rounded-md border border-stone-300 px-3 py-1.5 text-sm focus:border-maroon-500 focus:outline-none"
+            />
+          </div>
         </div>
 
         {visible.length === 0 ? (
@@ -92,6 +153,8 @@ export function CartManager({ carts }: { carts: CartRow[] }) {
                   <span className="w-20 text-lg font-bold tabular-nums text-maroon-500">
                     {cart.number}
                   </span>
+
+                  <BuildingCell cart={cart} pending={pending} onRun={run} />
 
                   <span className="flex-1 text-sm">
                     {!cart.active ? (
@@ -161,6 +224,151 @@ export function CartManager({ carts }: { carts: CartRow[] }) {
   );
 }
 
+/**
+ * Inline building editor for one cart. A datalist rather than a select so an
+ * unlisted hall can be typed straight in — the first cart tagged to a new
+ * building is what creates that building.
+ */
+function BuildingCell({
+  cart,
+  pending,
+  onRun,
+}: {
+  cart: CartRow;
+  pending: boolean;
+  onRun: (work: () => Promise<Notice>) => void;
+}) {
+  const [value, setValue] = useState(cart.building ?? "");
+  const [editing, setEditing] = useState(false);
+
+  // The fleet list re-renders on the 15s poll; adopt server state unless this
+  // row is the one being edited.
+  useEffect(() => {
+    if (!editing) setValue(cart.building ?? "");
+  }, [cart.building, editing]);
+
+  function commit() {
+    setEditing(false);
+    const next = value.trim();
+    if (next === (cart.building ?? "")) return;
+
+    onRun(async () => {
+      const result = await setCartBuilding(cart.id, next);
+      return result.ok
+        ? {
+            tone: "ok",
+            text: result.data.building
+              ? `Cart ${cart.number} tagged ${result.data.building}.`
+              : `Cart ${cart.number} untagged.`,
+          }
+        : { tone: "error", text: result.error };
+    });
+  }
+
+  return (
+    <input
+      value={value}
+      list="known-buildings"
+      disabled={pending}
+      aria-label={`Building for cart ${cart.number}`}
+      placeholder="—"
+      onFocus={() => setEditing(true)}
+      onChange={(event) => setValue(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") event.currentTarget.blur();
+        if (event.key === "Escape") {
+          setValue(cart.building ?? "");
+          setEditing(false);
+          event.currentTarget.blur();
+        }
+      }}
+        className="w-36 rounded border border-transparent px-2 py-1 text-sm text-stone-600 hover:border-stone-300 focus:border-maroon-500 focus:bg-white focus:outline-none disabled:opacity-50"
+    />
+  );
+}
+
+/** Bulk-tag an existing range of carts, using the batch-add range syntax. */
+function AssignBuilding({
+  pending,
+  onRun,
+  buildings,
+}: {
+  pending: boolean;
+  onRun: (work: () => Promise<Notice>) => void;
+  buildings: string[];
+}) {
+  const [spec, setSpec] = useState("");
+  const [building, setBuilding] = useState("");
+
+  return (
+    <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
+      <h2 className="text-base font-bold">Assign carts to a building</h2>
+      <p className="mt-1 text-sm text-stone-500">
+        Retags carts that already exist. Same range syntax as batch add.
+      </p>
+
+      <div className="mt-3 flex flex-wrap items-end gap-3">
+        <label className="block flex-1">
+          <span className="mb-1 block text-xs font-semibold uppercase text-stone-500">
+            Carts
+          </span>
+          <input
+            value={spec}
+            onChange={(event) => setSpec(event.target.value)}
+            placeholder="1-40"
+            className="w-full min-w-32 rounded-md border border-stone-300 px-3 py-1.5 font-mono text-sm focus:border-maroon-500 focus:outline-none"
+          />
+        </label>
+        <label className="block flex-1">
+          <span className="mb-1 block text-xs font-semibold uppercase text-stone-500">
+            Building
+          </span>
+          <input
+            value={building}
+            list="known-buildings"
+            onChange={(event) => setBuilding(event.target.value)}
+            placeholder="Pritchard Hall"
+            className="w-full min-w-32 rounded-md border border-stone-300 px-3 py-1.5 text-sm focus:border-maroon-500 focus:outline-none"
+          />
+        </label>
+        <button
+          type="button"
+          disabled={pending || !spec.trim()}
+          onClick={() =>
+            onRun(async () => {
+              const result = await assignBuilding(spec, "", building);
+              if (!result.ok) return { tone: "error", text: result.error };
+              setSpec("");
+              const { updated, missing } = result.data;
+              return {
+                tone: updated.length > 0 ? "ok" : "error",
+                text:
+                  updated.length === 0
+                    ? `No carts matched — ${missing.slice(0, 5).join(", ")} aren't in the fleet.`
+                    : `Tagged ${updated.length} cart${
+                        updated.length === 1 ? "" : "s"
+                      }${building.trim() ? ` as ${building.trim()}` : " as unassigned"}${
+                        missing.length ? `, ${missing.length} not found` : ""
+                      }.`,
+              };
+            })
+          }
+          className="rounded-md bg-maroon-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-maroon-600 disabled:opacity-40"
+        >
+          Assign
+        </button>
+      </div>
+
+      {buildings.length > 0 && (
+        <p className="mt-3 text-xs text-stone-500">
+          In use: {buildings.join(" · ")}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function BatchAdd({
   pending,
   onRun,
@@ -170,6 +378,7 @@ function BatchAdd({
 }) {
   const [spec, setSpec] = useState("");
   const [prefix, setPrefix] = useState("");
+  const [building, setBuilding] = useState("");
 
   // Live preview so nobody discovers a typo'd range after inserting 400 carts.
   const preview = useMemo(() => parseCartSpec(spec, prefix), [spec, prefix]);
@@ -203,12 +412,25 @@ function BatchAdd({
           />
         </label>
 
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold uppercase text-stone-500">
+            Building (optional)
+          </span>
+          <input
+            value={building}
+            list="known-buildings"
+            onChange={(event) => setBuilding(event.target.value)}
+            placeholder="Pritchard Hall"
+            className="w-44 rounded-md border border-stone-300 px-3 py-1.5 text-sm focus:border-maroon-500 focus:outline-none"
+          />
+        </label>
+
         <button
           type="button"
           disabled={pending || preview.numbers.length === 0}
           onClick={() =>
             onRun(async () => {
-              const result = await addCartsBatch(spec, prefix);
+              const result = await addCartsBatch(spec, prefix, building);
               if (!result.ok) return { tone: "error", text: result.error };
               setSpec("");
               const { added, skipped } = result.data;
@@ -249,10 +471,14 @@ function BatchAdd({
 function SingleAdd({
   pending,
   onRun,
+  buildings,
 }: {
   pending: boolean;
   onRun: (work: () => Promise<Notice>) => void;
+  buildings: string[];
 }) {
+  const defaultBuilding = buildings.length === 1 ? buildings[0] : "";
+
   return (
     <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
       <h2 className="text-base font-bold">Add one cart</h2>
@@ -267,6 +493,7 @@ function SingleAdd({
             const result = await addCart(
               String(form.get("number") ?? ""),
               String(form.get("notes") ?? ""),
+              String(form.get("building") ?? ""),
             );
             return result.ok
               ? { tone: "ok", text: `Cart ${result.data.number} added.` }
@@ -280,6 +507,14 @@ function SingleAdd({
           autoComplete="off"
           placeholder="Cart number"
           className="w-full rounded-md border border-stone-300 px-3 py-2 focus:border-maroon-500 focus:outline-none"
+        />
+        <input
+          name="building"
+          list="known-buildings"
+          defaultValue={defaultBuilding}
+          autoComplete="off"
+          placeholder="Building (optional)"
+          className="w-full rounded-md border border-stone-300 px-3 py-2 text-sm focus:border-maroon-500 focus:outline-none"
         />
         <input
           name="notes"

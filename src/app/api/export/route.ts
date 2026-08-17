@@ -5,7 +5,8 @@ import { buildTransactionsCsv, filtersFromParams } from "@/lib/csv";
 export const dynamic = "force-dynamic";
 
 /**
- * GET /api/export?from=YYYY-MM-DD&to=YYYY-MM-DD&kind=OUT|RETURN&q=search
+ * GET /api/export
+ *   ?from=YYYY-MM-DD&to=YYYY-MM-DD&kind=OUT|RETURN&building=Name&q=search
  * Streams the (filtered) ledger as a CSV download.
  */
 export async function GET(request: NextRequest) {

@@ -32,8 +32,12 @@ routed automatically:
 | Student has nothing out         | Check-out form opens, ID prefilled                     |
 | Student has been here before    | Name and phone prefill too — staff just confirm        |
 
-Cart number, name, and phone are typed by hand; the student ID only ever comes
-from the scanner (or the same box, typed, if a badge won't read).
+The student ID only ever comes from the scanner (or the same box, typed, if a
+badge won't read). The **cart number is picked from a list of what's actually
+available**, not scanned — it's a text box with a dropdown, so staff can either
+choose from the menu or type `37` and press Enter without touching the mouse.
+Carts that are already out or retired aren't offered. Name and phone are typed
+by hand.
 
 Press `Esc` at any point to reset to the scan box.
 
@@ -53,20 +57,46 @@ stripped automatically.
   aging split at a glance.
 - **Carts** (`/carts`) — the fleet. Add one cart, or batch-add with ranges
   (`1-50, 60, 62`, `A1-A24`, `001-010`, plus an optional prefix) with a live
-  preview before anything is written. Retire a cart to keep its history; delete
-  only works while it has none.
-- **Transactions** (`/transactions`) — the full ledger with date, type, and
-  free-text filters, and a **Download CSV** button that exports exactly what the
-  filters show.
+  preview before anything is written. Tag carts with the building they're
+  staged at, one at a time or by range. Retire a cart to keep its history;
+  delete only works while it has none.
+- **Transactions** (`/transactions`) — the full ledger with date, type,
+  building, and free-text filters, and a **Download CSV** button that exports
+  exactly what the filters show.
+
+## Buildings
+
+Each cart can be tagged with the residence hall it's staged at. Tag them on the
+**Carts** page — inline per cart, by range under **Assign carts to a
+building**, or as part of a batch add.
+
+Once anything is tagged, a **building filter** appears at the top of the desk
+and on Transactions. Picking one narrows the counts, the out-now board, and the
+ledger to that hall. The choice lives in the URL, so a desk that only works one
+building can bookmark `/?building=Pritchard%20Hall` and land there every time.
+
+Two things it deliberately does *not* do:
+
+- **Returns are never filtered.** A student can hand a cart back at any desk,
+  so a badge scan searches every building. Only the board and the counts narrow.
+- **The building is stamped on the transaction, not looked up later.** Move a
+  cart to another hall and its past trips still report where they actually
+  happened — the same reason name and phone are stored per transaction.
+
+Untagged carts are normal — they just don't appear under any building filter,
+and the Carts page says how many are in that state.
 
 ## CSV export
 
-`GET /api/export?from=YYYY-MM-DD&to=YYYY-MM-DD&kind=OUT|RETURN&q=search`
+```
+GET /api/export
+  ?from=YYYY-MM-DD&to=YYYY-MM-DD&kind=OUT|RETURN&building=Name&q=search
+```
 
 One row per transaction:
 
 ```
-transaction_id, type, cart_number, student_id, student_name, phone,
+transaction_id, type, cart_number, building, student_id, student_name, phone,
 timestamp_iso, timestamp_local, linked_checkout_id, duration_minutes
 ```
 
@@ -106,9 +136,10 @@ device's local zone, so two desks never disagree about when a cart went out.
 
 ## Sample data
 
-`npm run seed:sample` loads 40 carts, 10 live checkouts spread across the
-overdue thresholds, one student holding two carts, 14 completed trips, and one
-retired cart. Every name, ID, and phone number in it is invented.
+`npm run seed:sample` loads 40 carts across three buildings (two left untagged
+on purpose), 10 live checkouts spread across the overdue thresholds, one student
+holding two carts, 14 completed trips, and one retired cart. Every name, ID,
+phone number, and building in it is invented.
 
 **Before production: `npm run seed:clear`.** It truncates both tables. When
 `DATABASE_URL` is set, both seed commands refuse unless you add `--force`

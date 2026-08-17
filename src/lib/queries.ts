@@ -1,4 +1,15 @@
-import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  sql,
+} from "drizzle-orm";
 
 import { getDb } from "@/db";
 import { carts, transactions } from "@/db/schema";
@@ -10,12 +21,28 @@ export type OpenCheckout = {
   studentId: string;
   studentName: string;
   phone: string;
+  building: string | null;
   checkedOutAt: Date;
 };
 
-/** Every cart currently in a student's hands, longest-out first. */
-export async function listOpenCheckouts(): Promise<OpenCheckout[]> {
+/**
+ * Every cart currently in a student's hands, longest-out first.
+ *
+ * `building` is the one recorded on the transaction, not the cart's current
+ * one, so a board filtered to a hall shows what actually went out from there.
+ */
+export async function listOpenCheckouts(
+  building?: string,
+): Promise<OpenCheckout[]> {
   const db = await getDb();
+  const conditions = [
+    eq(transactions.kind, "OUT"),
+    eq(transactions.closed, false),
+  ];
+  if (building) {
+    conditions.push(sql`lower(${transactions.building}) = ${building.toLowerCase()}`);
+  }
+
   const rows = await db
     .select({
       transactionId: transactions.id,
@@ -24,17 +51,23 @@ export async function listOpenCheckouts(): Promise<OpenCheckout[]> {
       studentId: transactions.studentId,
       studentName: transactions.studentName,
       phone: transactions.phone,
+      building: transactions.building,
       checkedOutAt: transactions.createdAt,
     })
     .from(transactions)
     .innerJoin(carts, eq(carts.id, transactions.cartId))
-    .where(and(eq(transactions.kind, "OUT"), eq(transactions.closed, false)))
+    .where(and(...conditions))
     .orderBy(asc(transactions.createdAt));
 
   return rows;
 }
 
-/** Open checkouts belonging to one student — the return path for a badge scan. */
+/**
+ * Open checkouts belonging to one student — the return path for a badge scan.
+ * Deliberately not scoped by building: a student can hand a cart back at any
+ * desk, and a scan that finds nothing because of a filter would be a cart the
+ * ledger never sees again.
+ */
 export async function findOpenCheckoutsForStudent(
   studentId: string,
 ): Promise<OpenCheckout[]> {
@@ -67,6 +100,7 @@ export type CartRow = {
   id: number;
   number: string;
   active: boolean;
+  building: string | null;
   notes: string | null;
   createdAt: Date;
   openTransactionId: number | null;
@@ -82,6 +116,7 @@ export async function listCarts(): Promise<CartRow[]> {
       id: carts.id,
       number: carts.number,
       active: carts.active,
+      building: carts.building,
       notes: carts.notes,
       createdAt: carts.createdAt,
       openTransactionId: transactions.id,
@@ -102,6 +137,59 @@ export async function listCarts(): Promise<CartRow[]> {
   return rows;
 }
 
+export type AvailableCart = {
+  id: number;
+  number: string;
+  building: string | null;
+};
+
+/**
+ * Carts that can be handed out right now: active, and not already open.
+ *
+ * This backs the check-out picker. Offering only what's actually available is
+ * what removes the "cart 14 is already checked out" error from the common path
+ * — but it is a convenience, not the guarantee. The partial unique index still
+ * decides, because this list is a snapshot and another desk may be mid-scan.
+ */
+export async function listAvailableCarts(): Promise<AvailableCart[]> {
+  const db = await getDb();
+  const rows = await db
+    .select({
+      id: carts.id,
+      number: carts.number,
+      building: carts.building,
+    })
+    .from(carts)
+    .leftJoin(
+      transactions,
+      and(
+        eq(transactions.cartId, carts.id),
+        eq(transactions.kind, "OUT"),
+        eq(transactions.closed, false),
+      ),
+    )
+    .where(and(eq(carts.active, true), isNull(transactions.id)))
+    .orderBy(asc(sql`length(${carts.number})`), asc(carts.number));
+
+  return rows;
+}
+
+/**
+ * Every building currently in use, for the filter menus. Derived from the
+ * carts table rather than a separate list, so a building exists exactly as long
+ * as something is tagged with it.
+ */
+export async function listBuildings(): Promise<string[]> {
+  const db = await getDb();
+  const rows = await db
+    .selectDistinct({ building: carts.building })
+    .from(carts)
+    .where(isNotNull(carts.building))
+    .orderBy(asc(carts.building));
+
+  return rows.map((row) => row.building!).filter(Boolean);
+}
+
 export type Stats = {
   total: number;
   out: number;
@@ -109,8 +197,15 @@ export type Stats = {
   retired: number;
 };
 
-export async function getStats(): Promise<Stats> {
-  const all = await listCarts();
+/** Fleet counts, optionally narrowed to one building's carts. */
+export async function getStats(building?: string): Promise<Stats> {
+  const everything = await listCarts();
+  const all = building
+    ? everything.filter(
+        (c) => (c.building ?? "").toLowerCase() === building.toLowerCase(),
+      )
+    : everything;
+
   const retired = all.filter((c) => !c.active).length;
   const out = all.filter((c) => c.openTransactionId !== null).length;
   return {
@@ -129,6 +224,7 @@ export type LedgerRow = {
   studentId: string;
   studentName: string;
   phone: string;
+  building: string | null;
   createdAt: Date;
   linkedOutId: number | null;
 };
@@ -137,6 +233,7 @@ export type LedgerFilters = {
   from?: Date;
   to?: Date;
   kind?: "OUT" | "RETURN";
+  building?: string;
   search?: string;
   limit?: number;
 };
@@ -151,6 +248,11 @@ export async function listTransactions(
   if (filters.from) conditions.push(gte(transactions.createdAt, filters.from));
   if (filters.to) conditions.push(lte(transactions.createdAt, filters.to));
   if (filters.kind) conditions.push(eq(transactions.kind, filters.kind));
+  if (filters.building) {
+    conditions.push(
+      sql`lower(${transactions.building}) = ${filters.building.toLowerCase()}`,
+    );
+  }
 
   if (filters.search) {
     const needle = `%${filters.search.toLowerCase()}%`;
@@ -158,7 +260,8 @@ export async function listTransactions(
       sql`(lower(${transactions.studentId}) LIKE ${needle}
         OR lower(${transactions.studentName}) LIKE ${needle}
         OR lower(${carts.number}) LIKE ${needle}
-        OR lower(${transactions.phone}) LIKE ${needle})`,
+        OR lower(${transactions.phone}) LIKE ${needle}
+        OR lower(${transactions.building}) LIKE ${needle})`,
     );
   }
 
@@ -170,6 +273,7 @@ export async function listTransactions(
       studentId: transactions.studentId,
       studentName: transactions.studentName,
       phone: transactions.phone,
+      building: transactions.building,
       createdAt: transactions.createdAt,
       linkedOutId: transactions.linkedOutId,
     })

@@ -53,16 +53,22 @@ async function main() {
   // Imported after the stub is installed.
   const {
     addCartsBatch,
+    assignBuilding,
     checkoutCart,
     deleteCart,
     resolveScan,
     returnCart,
     setCartActive,
+    setCartBuilding,
     undoTransaction,
   } = await import("../src/lib/actions");
-  const { getStats, listCarts, listOpenCheckouts } = await import(
-    "../src/lib/queries"
-  );
+  const {
+    getStats,
+    listAvailableCarts,
+    listBuildings,
+    listCarts,
+    listOpenCheckouts,
+  } = await import("../src/lib/queries");
   const { buildTransactionsCsv, filtersFromParams } = await import(
     "../src/lib/csv"
   );
@@ -81,6 +87,46 @@ async function main() {
     "re-running a batch skips duplicates instead of erroring",
     rerun.ok && rerun.data.added.length === 0 && rerun.data.skipped.length === 20,
     rerun,
+  );
+
+  console.log("\nBuildings");
+  const tagged = await assignBuilding("1-10", "", "  Pritchard   Hall ");
+  check(
+    "bulk assign tags a range and collapses whitespace",
+    tagged.ok && tagged.data.updated.length === 10,
+    tagged,
+  );
+  const nothing = await assignBuilding("500-502", "", "Lee Hall");
+  check(
+    "assigning to carts that don't exist changes nothing",
+    nothing.ok && nothing.data.updated.length === 0,
+    nothing,
+  );
+  const missing = await assignBuilding("11-12, 900", "", "Lee Hall");
+  check(
+    "a partially matching range tags what exists and names the rest",
+    missing.ok &&
+      missing.data.updated.length === 2 &&
+      missing.data.missing.join() === "900",
+    missing,
+  );
+  check(
+    "building list is derived from the carts actually tagged",
+    (await listBuildings()).join("|") === "Lee Hall|Pritchard Hall",
+    await listBuildings(),
+  );
+
+  console.log("\nCart picker");
+  const availableBefore = await listAvailableCarts();
+  check(
+    "every active, un-checked-out cart is offered",
+    availableBefore.length === 24,
+    availableBefore.length,
+  );
+  check(
+    "the picker carries each cart's building",
+    availableBefore.find((c) => c.number === "5")?.building === "Pritchard Hall",
+    availableBefore.find((c) => c.number === "5"),
   );
 
   console.log("\nScan routing");
@@ -134,6 +180,43 @@ async function main() {
     open[0]?.phone === "(540) 555-0142",
     open[0]?.phone,
   );
+  check(
+    "the cart's building is recorded on the check-out",
+    open[0]?.building === "Pritchard Hall",
+    open[0]?.building,
+  );
+  check(
+    "a checked-out cart drops off the picker",
+    (await listAvailableCarts()).every((c) => c.number !== "5"),
+  );
+  check(
+    "the board can be filtered to one building",
+    (await listOpenCheckouts("Pritchard Hall")).length === 1 &&
+      (await listOpenCheckouts("Lee Hall")).length === 0,
+  );
+  check(
+    "the building filter is case-insensitive",
+    (await listOpenCheckouts("pritchard hall")).length === 1,
+  );
+  check(
+    "stats can be scoped to a building",
+    (await getStats("Pritchard Hall")).total === 10 &&
+      (await getStats("Pritchard Hall")).out === 1 &&
+      (await getStats()).total === 24,
+    await getStats("Pritchard Hall"),
+  );
+
+  // Reassigning the cart must not rewrite where this trip happened — the
+  // ledger records what was true at the time, like the name and phone do.
+  await setCartBuilding(
+    (await listCarts()).find((c) => c.number === "5")!.id,
+    "Lee Hall",
+  );
+  check(
+    "moving a cart mid-trip leaves the open check-out where it was",
+    (await listOpenCheckouts())[0]?.building === "Pritchard Hall",
+    (await listOpenCheckouts())[0]?.building,
+  );
 
   console.log("\nTwo desks at once");
   // Regression: Drizzle wraps driver errors, so the SQLSTATE is on `.cause`.
@@ -164,6 +247,11 @@ async function main() {
     "return succeeds and names the cart",
     !!returned?.ok && returned.data.cartNumber === "5",
     returned,
+  );
+
+  check(
+    "the cart is offered again once it's back",
+    (await listAvailableCarts()).some((c) => c.number === "5"),
   );
 
   const doubleReturn = checkout.ok
@@ -222,6 +310,23 @@ async function main() {
   const lines = csv.split("\r\n");
   check("csv has a header and one row per transaction", lines.length === 3, lines.length);
   check(
+    "csv carries a building column",
+    lines[0].split(",")[3] === "building",
+    lines[0],
+  );
+  check(
+    "the RETURN row reports the building the trip started from",
+    lines.slice(1).every((line) => line.includes("Pritchard Hall")),
+    lines,
+  );
+  check(
+    "csv respects the building filter",
+    (await buildTransactionsCsv({ building: "Pritchard Hall" })).split("\r\n")
+      .length === 3 &&
+      (await buildTransactionsCsv({ building: "Lee Hall" })).split("\r\n")
+        .length === 1,
+  );
+  check(
     "the return row carries a duration",
     /,\d+$/.test(lines[1]) || /,\d+$/.test(lines[2]),
     lines,
@@ -256,13 +361,16 @@ async function main() {
     formatClock(new Date("2026-08-13T21:33:32Z")),
   );
   const parsed = filtersFromParams(
-    new URLSearchParams("from=2026-08-16&to=2026-08-16&kind=RETURN&q=avery"),
+    new URLSearchParams(
+      "from=2026-08-16&to=2026-08-16&kind=RETURN&building=Lee+Hall&q=avery",
+    ),
   );
   check(
     "url filters parse into campus-local bounds",
     parsed.from?.toISOString() === "2026-08-16T04:00:00.000Z" &&
       parsed.to?.toISOString() === "2026-08-17T03:59:59.999Z" &&
       parsed.kind === "RETURN" &&
+      parsed.building === "Lee Hall" &&
       parsed.search === "avery",
     parsed,
   );

@@ -231,10 +231,19 @@ Self-bootstrapping also means a fresh Vercel Postgres works with zero deploy
 steps beyond setting the environment variable.
 
 **Cost.** `bootstrap.ts` and `schema.ts` describe the same tables and are kept in
-sync by hand. Adding a column means editing both. And there is no path for
-altering an existing table in place — a real schema change against a database
-with data would need a hand-written `ALTER`. If this ever outgrows two tables,
-adopt drizzle-kit and generate the initial migration from `schema.ts`.
+sync by hand. Adding a column means editing both — and, because databases from
+an earlier release already exist, adding it *twice* in `bootstrap.ts`: once in
+the `CREATE TABLE` and once as an `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`.
+If this ever outgrows two tables, adopt drizzle-kit and generate the initial
+migration from `schema.ts`.
+
+The `building` columns were the first change to land this way, and they exposed
+a trap worth writing down: the cold-start probe originally asked only whether
+the `transactions` table existed, so an already-deployed database skipped the
+DDL loop entirely and never received the `ALTER`s. Every query naming the new
+column then failed. `SCHEMA_PROBE` now checks for the **most recently added
+column** instead. Point it at the newest column whenever one is added — that is
+the entire migration mechanism, and it is one line.
 
 ---
 
@@ -256,6 +265,67 @@ form, and staff confirm or correct it.
 **Cost.** Contact details are duplicated across rows, and correcting a typo
 doesn't propagate backward. Both are acceptable — the CSV is meant to be a log,
 not a directory.
+
+---
+
+## The cart number is picked, the badge is scanned {#cart-picker}
+
+**Decision.** Student ID comes from the scanner. Cart number comes from a
+picker over the carts that are actually available — an `<input list=…>` bound
+to a `<datalist>`, not a `<select>`.
+
+**Why.** Only one of these two fields is on a barcode. Treating the cart number
+as free text meant staff could type a cart that was retired, already out, or
+simply not in the fleet, and only find out after a round trip. Offering just
+what's available removes the three most common errors from the common path.
+
+A `<select>` was rejected because it takes the keyboard away. With 120 carts,
+"type 37, press Enter" is the fast path and a dropdown that must be opened and
+scrolled is slower than what it replaced. A datalist keeps the input a real text
+field — type to filter, or open the menu — and shows each cart's building as the
+option label.
+
+**The list is a convenience, not the guarantee.** It's a server-rendered
+snapshot refreshed every 15 seconds, so another desk may take a cart between
+render and submit. The partial unique index is still what decides, and
+`checkoutCart` still returns "Cart 14 is already checked out." The client-side
+check exists to catch typos without a round trip, not to enforce anything.
+
+**Cost.** Datalist rendering differs across browsers — Safari's is the weakest —
+and the list ships with the page, so a very large fleet would eventually want a
+searching combobox instead. At a few hundred carts it's nothing.
+
+---
+
+## Buildings are a tag on the cart, stamped onto the transaction {#buildings}
+
+**Decision.** `carts.building` is free text, nullable. At check-out its value is
+copied to `transactions.building`, and the RETURN row carries the same value
+forward from the OUT row it closes.
+
+**Why free text and not a `buildings` table.** The list is short, changes every
+year, and has no attributes of its own. `listBuildings()` derives the filter
+menu from the carts that exist, so a building comes into being when the first
+cart is tagged with it and disappears when the last one stops being — which is
+exactly the desired lifecycle. A lookup table would add a management screen for
+a list that is edited twice a season.
+
+**Why it's also on the transaction.** Same argument as
+[no students table](#no-students-table): the ledger records what was true when
+the cart went out. Carts get moved between halls mid-season, and a join to
+`carts.building` at export time would silently rewrite last week's history to
+match today's staging. Housing's CSV has to say where the cart actually went
+out from.
+
+**Returns ignore the filter.** `findOpenCheckoutsForStudent` never scopes by
+building. Students return carts wherever they end up, and a scan that found
+nothing because a filter was set would be a cart the ledger never closes. Only
+the board, the counts, and the ledger view narrow.
+
+**Cost.** Two spellings of the same hall are two buildings. `normalizeBuilding`
+collapses whitespace and comparison is case-insensitive, but "Pritchard" and
+"Pritchard Hall" will not merge themselves. The datalist of existing names is
+the mitigation: staff pick rather than retype.
 
 ---
 

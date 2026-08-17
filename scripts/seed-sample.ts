@@ -14,6 +14,24 @@ import { carts, transactions } from "../src/db/schema";
 
 const CART_COUNT = 40;
 
+/**
+ * Carts 1-15 are staged at the first hall, 16-30 at the second, 31-38 at the
+ * third; 39-40 are left untagged on purpose so the "no building" filter and the
+ * untagged warning have something to show.
+ */
+const BUILDINGS = [
+  "Pritchard Hall",
+  "Lee Hall",
+  "O'Shaughnessy Hall",
+] as const;
+
+function buildingFor(cartNumber: number): string | null {
+  if (cartNumber <= 15) return BUILDINGS[0];
+  if (cartNumber <= 30) return BUILDINGS[1];
+  if (cartNumber <= 38) return BUILDINGS[2];
+  return null;
+}
+
 const PEOPLE = [
   ["906123456", "Avery Chen", "(540) 555-0142"],
   ["906234567", "Jordan Whitfield", "(703) 555-0198"],
@@ -74,6 +92,7 @@ async function seed() {
     .values(
       Array.from({ length: CART_COUNT }, (_, i) => ({
         number: String(i + 1),
+        building: buildingFor(i + 1),
         notes: i === 12 ? "Sticky front-left wheel" : null,
       })),
     )
@@ -103,6 +122,7 @@ async function seed() {
       studentId,
       studentName: name,
       phone,
+      building: buildingFor(cart),
       closed: false,
       createdAt: minutesAgo(ago),
     });
@@ -120,6 +140,7 @@ async function seed() {
       studentId: multiId,
       studentName: multiName,
       phone: multiPhone,
+      building: buildingFor(cart),
       closed: false,
       createdAt: minutesAgo(ago),
     });
@@ -154,6 +175,7 @@ async function seed() {
         studentId,
         studentName: name,
         phone,
+        building: buildingFor(cart),
         closed: true,
         createdAt: minutesAgo(outAgo),
       })
@@ -165,6 +187,7 @@ async function seed() {
       studentId,
       studentName: name,
       phone,
+      building: buildingFor(cart),
       linkedOutId: out.id,
       closed: true,
       createdAt: minutesAgo(outAgo - duration),
@@ -175,7 +198,8 @@ async function seed() {
   await db.update(carts).set({ active: false }).where(eq(carts.number, "40"));
 
   console.log(
-    `Seeded ${CART_COUNT} carts, ${openCheckouts.length + 2} live checkouts, ` +
+    `Seeded ${CART_COUNT} carts across ${BUILDINGS.length} buildings ` +
+      `(2 left untagged), ${openCheckouts.length + 2} live checkouts, ` +
       `${history.length} completed trips.`,
   );
   console.log("Remove this data before production: npm run seed:clear");

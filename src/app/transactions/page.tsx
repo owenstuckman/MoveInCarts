@@ -1,7 +1,11 @@
 import Link from "next/link";
 
 import { filtersFromParams } from "@/lib/csv";
-import { getOutTimestamps, listTransactions } from "@/lib/queries";
+import {
+  getOutTimestamps,
+  listBuildings,
+  listTransactions,
+} from "@/lib/queries";
 import { formatDateTime, formatDuration } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +31,10 @@ export default async function TransactionsPage({
   const params = toParams(search);
   const filters = filtersFromParams(params);
 
-  const rows = await listTransactions({ ...filters, limit: PAGE_LIMIT });
+  const [rows, buildings] = await Promise.all([
+    listTransactions({ ...filters, limit: PAGE_LIMIT }),
+    listBuildings(),
+  ]);
   const outTimes = await getOutTimestamps(
     rows
       .filter((row) => row.kind === "RETURN" && row.linkedOutId !== null)
@@ -84,6 +91,22 @@ export default async function TransactionsPage({
             <option value="RETURN">Return</option>
           </select>
         </Labeled>
+        {buildings.length > 0 && (
+          <Labeled label="Building">
+            <select
+              name="building"
+              defaultValue={params.get("building") ?? ""}
+              className="rounded-md border border-stone-300 px-3 py-1.5 text-sm"
+            >
+              <option value="">All</option>
+              {buildings.map((building) => (
+                <option key={building} value={building}>
+                  {building}
+                </option>
+              ))}
+            </select>
+          </Labeled>
+        )}
         <Labeled label="Search">
           <input
             name="q"
@@ -115,6 +138,7 @@ export default async function TransactionsPage({
             <tr>
               <th className="px-4 py-2.5">Type</th>
               <th className="px-4 py-2.5">Cart</th>
+              <th className="px-4 py-2.5">Building</th>
               <th className="px-4 py-2.5">Student ID</th>
               <th className="px-4 py-2.5">Name</th>
               <th className="px-4 py-2.5">Phone</th>
@@ -126,7 +150,7 @@ export default async function TransactionsPage({
             {rows.length === 0 && (
               <tr>
                 <td
-                  colSpan={7}
+                  colSpan={8}
                   className="px-4 py-10 text-center text-stone-500"
                 >
                   No transactions match these filters.
@@ -158,6 +182,9 @@ export default async function TransactionsPage({
                   </td>
                   <td className="px-4 py-2.5 font-bold tabular-nums text-maroon-500">
                     {row.cartNumber}
+                  </td>
+                  <td className="px-4 py-2.5 text-stone-600">
+                    {row.building ?? "—"}
                   </td>
                   <td className="px-4 py-2.5 font-mono tabular-nums">
                     {row.studentId}

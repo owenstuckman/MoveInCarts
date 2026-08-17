@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 import { getDb } from "@/db";
@@ -9,6 +9,7 @@ import { carts, transactions } from "@/db/schema";
 import {
   formatPhone,
   isValidPhone,
+  normalizeBuilding,
   normalizeCartNumber,
   normalizeStudentId,
   parseCartSpec,
@@ -108,7 +109,16 @@ export async function checkoutCart(
   try {
     const [row] = await db
       .insert(transactions)
-      .values({ cartId: cart.id, kind: "OUT", studentId, studentName, phone })
+      .values({
+        cartId: cart.id,
+        kind: "OUT",
+        studentId,
+        studentName,
+        phone,
+        // Snapshot the cart's building: reassigning the cart later must not
+        // rewrite where this trip happened.
+        building: cart.building,
+      })
       .returning({ id: transactions.id });
 
     refresh();
@@ -155,6 +165,9 @@ export async function returnCart(
     studentId: claimed.studentId,
     studentName: claimed.studentName,
     phone: claimed.phone,
+    // Carried from the OUT row, not re-read from the cart, so the pair always
+    // reports the same building even if the cart was reassigned mid-trip.
+    building: claimed.building,
     linkedOutId: claimed.id,
     closed: true,
   });
@@ -212,15 +225,18 @@ export async function undoTransaction(
 export async function addCart(
   number: string,
   notes?: string,
+  building?: string,
 ): Promise<ActionResult<{ number: string }>> {
   const cartNumber = normalizeCartNumber(number);
   if (!cartNumber) return { ok: false, error: "Cart number is required." };
 
   try {
     const db = await getDb();
-    await db
-      .insert(carts)
-      .values({ number: cartNumber, notes: notes?.trim() || null });
+    await db.insert(carts).values({
+      number: cartNumber,
+      notes: notes?.trim() || null,
+      building: normalizeBuilding(building),
+    });
     refresh();
     return { ok: true, data: { number: cartNumber } };
   } catch (error) {
@@ -241,16 +257,18 @@ export type BatchResult = {
 export async function addCartsBatch(
   spec: string,
   prefix = "",
+  building?: string,
 ): Promise<ActionResult<BatchResult>> {
   const { numbers, errors } = parseCartSpec(spec, prefix);
   if (numbers.length === 0) {
     return { ok: false, error: errors[0] ?? "Nothing to add." };
   }
 
+  const hall = normalizeBuilding(building);
   const db = await getDb();
   const inserted = await db
     .insert(carts)
-    .values(numbers.map((number) => ({ number })))
+    .values(numbers.map((number) => ({ number, building: hall })))
     .onConflictDoNothing({ target: carts.number })
     .returning({ number: carts.number });
 
@@ -263,6 +281,64 @@ export async function addCartsBatch(
       added: [...added],
       skipped: numbers.filter((n) => !added.has(n)),
       errors,
+    },
+  };
+}
+
+/**
+ * Tags one cart with a building. Only affects future check-outs: transactions
+ * already in the ledger keep the building they were written with.
+ */
+export async function setCartBuilding(
+  cartId: number,
+  building: string,
+): Promise<ActionResult<{ building: string | null }>> {
+  const hall = normalizeBuilding(building);
+  const db = await getDb();
+  const [updated] = await db
+    .update(carts)
+    .set({ building: hall })
+    .where(eq(carts.id, cartId))
+    .returning({ building: carts.building });
+
+  if (!updated) return { ok: false, error: "That cart no longer exists." };
+
+  refresh();
+  return { ok: true, data: { building: updated.building } };
+}
+
+/**
+ * Tags a whole range of carts at once, using the same syntax as batch add.
+ * Retagging 60 carts one row at a time is how a fleet ends up half-labelled.
+ */
+export async function assignBuilding(
+  spec: string,
+  prefix = "",
+  building = "",
+): Promise<ActionResult<{ updated: string[]; missing: string[] }>> {
+  const { numbers, errors } = parseCartSpec(spec, prefix);
+  if (numbers.length === 0) {
+    return { ok: false, error: errors[0] ?? "Enter which carts to tag." };
+  }
+
+  const hall = normalizeBuilding(building);
+  const db = await getDb();
+
+  const lowered = numbers.map((n) => n.toLowerCase());
+  const updated = await db
+    .update(carts)
+    .set({ building: hall })
+    .where(inArray(sql`lower(${carts.number})`, lowered))
+    .returning({ number: carts.number });
+
+  const found = new Set(updated.map((row) => row.number.toLowerCase()));
+  refresh();
+
+  return {
+    ok: true,
+    data: {
+      updated: updated.map((row) => row.number),
+      missing: numbers.filter((n) => !found.has(n.toLowerCase())),
     },
   };
 }

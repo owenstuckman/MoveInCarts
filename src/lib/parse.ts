@@ -12,6 +12,17 @@ export function normalizeCartNumber(raw: string): string {
   return raw.trim().replace(/\s+/g, " ");
 }
 
+/**
+ * Building names are typed by different staff on different desks, so they get
+ * whitespace-collapsed and trimmed. Case is left alone — "O'Shaughnessy" should
+ * keep its shape — but comparison elsewhere is case-insensitive. Empty means
+ * unassigned, which is stored as NULL rather than "".
+ */
+export function normalizeBuilding(raw: string | null | undefined): string | null {
+  const value = (raw ?? "").trim().replace(/\s+/g, " ");
+  return value || null;
+}
+
 /** Renders 10-digit US numbers as (540) 555-0134; leaves anything else alone. */
 export function formatPhone(raw: string): string {
   const digits = raw.replace(/\D/g, "");

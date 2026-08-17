@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import type { NeonHttpDatabase } from "drizzle-orm/neon-http";
 
-import { BOOTSTRAP_STATEMENTS } from "./bootstrap";
+import { BOOTSTRAP_STATEMENTS, SCHEMA_PROBE } from "./bootstrap";
 import { isConcurrentDdlRace } from "./errors";
 import * as schema from "./schema";
 
@@ -70,12 +70,10 @@ async function connect(): Promise<AppDatabase> {
   return db;
 }
 
-/** True once the tables exist, so warm starts skip the DDL entirely. */
+/** True once the schema is current, so warm starts skip the DDL entirely. */
 async function schemaExists(db: AppDatabase): Promise<boolean> {
   try {
-    const result = await db.execute(
-      sql`SELECT to_regclass('public.transactions') IS NOT NULL AS present`,
-    );
+    const result = await db.execute(sql.raw(SCHEMA_PROBE));
     const rows = (result as unknown as { rows?: Array<{ present?: unknown }> })
       .rows;
     return rows?.[0]?.present === true;

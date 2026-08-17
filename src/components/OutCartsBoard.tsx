@@ -41,7 +41,13 @@ const TONE = {
  * stays honest between server renders — a stale "12m" on a cart that's been
  * gone two hours is worse than no number at all.
  */
-export function OutCartsBoard({ checkouts }: { checkouts: OpenCheckout[] }) {
+export function OutCartsBoard({
+  checkouts,
+  building,
+}: {
+  checkouts: OpenCheckout[];
+  building?: string;
+}) {
   const router = useRouter();
   const [now, setNow] = useState(() => Date.now());
   const [notice, setNotice] = useState<string | null>(null);
@@ -69,10 +75,12 @@ export function OutCartsBoard({ checkouts }: { checkouts: OpenCheckout[] }) {
     return (
       <section className="rounded-xl border border-stone-200 bg-white p-8 text-center shadow-sm">
         <p className="text-lg font-semibold text-stone-700">
-          Every cart is on the rack.
+          {building
+            ? `Every ${building} cart is on the rack.`
+            : "Every cart is on the rack."}
         </p>
         <p className="mt-1 text-sm text-stone-500">
-          Carts appear here the moment they're checked out.
+          Carts appear here the moment they&apos;re checked out.
         </p>
       </section>
     );
@@ -85,6 +93,7 @@ export function OutCartsBoard({ checkouts }: { checkouts: OpenCheckout[] }) {
           Out now
           <span className="ml-2 text-sm font-normal text-stone-500">
             {rows.length} {rows.length === 1 ? "cart" : "carts"}
+            {building && ` · ${building}`}
           </span>
         </h2>
 
@@ -130,7 +139,8 @@ export function OutCartsBoard({ checkouts }: { checkouts: OpenCheckout[] }) {
                   {checkout.cartNumber}
                 </div>
                 <div className="text-[11px] uppercase tracking-wide text-stone-400">
-                  Cart
+                  {/* Redundant once the board is already scoped to a hall. */}
+                  {building ? "Cart" : (checkout.building ?? "Cart")}
                 </div>
               </div>
 

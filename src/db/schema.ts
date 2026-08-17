@@ -21,12 +21,19 @@ export const carts = pgTable(
     number: text("number").notNull().unique(),
     // Retired carts stay in the ledger but are no longer offered for checkout.
     active: boolean("active").notNull().default(true),
+    // Which residence hall this cart is staged at. Free text rather than a
+    // lookup table: the list changes year to year and is short enough to pick
+    // from. Null means "unassigned", which is a normal state mid-setup.
+    building: text("building"),
     notes: text("notes"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
   },
-  (t) => [index("carts_active_idx").on(t.active)],
+  (t) => [
+    index("carts_active_idx").on(t.active),
+    index("carts_building_idx").on(t.building),
+  ],
 );
 
 /**
@@ -46,6 +53,10 @@ export const transactions = pgTable(
     studentId: text("student_id").notNull(),
     studentName: text("student_name").notNull(),
     phone: text("phone").notNull(),
+    // The cart's building as of this transaction. Denormalized on purpose: a
+    // cart can be reassigned between halls, and the ledger has to keep saying
+    // where the cart actually went out from. Same reasoning as name/phone.
+    building: text("building"),
     // Set on RETURN rows: the OUT row being closed.
     linkedOutId: integer("linked_out_id"),
     // On an OUT row: false while the cart is still out, true once returned.
@@ -59,6 +70,7 @@ export const transactions = pgTable(
   (t) => [
     index("transactions_cart_idx").on(t.cartId),
     index("transactions_student_idx").on(t.studentId),
+    index("transactions_building_idx").on(t.building),
     index("transactions_linked_idx").on(t.linkedOutId),
     uniqueIndex("transactions_one_open_per_cart")
       .on(t.cartId)

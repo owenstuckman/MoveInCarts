@@ -10,6 +10,7 @@ const HEADERS = [
   "transaction_id",
   "type",
   "cart_number",
+  "building",
   "student_id",
   "student_name",
   "phone",
@@ -55,6 +56,7 @@ export async function buildTransactionsCsv(
         cell(row.id),
         cell(row.kind),
         cell(row.cartNumber),
+        cell(row.building),
         cell(row.studentId),
         cell(row.studentName),
         cell(row.phone),
@@ -80,6 +82,7 @@ export function filtersFromParams(params: URLSearchParams): LedgerFilters {
   const from = params.get("from");
   const to = params.get("to");
   const kind = params.get("kind");
+  const building = params.get("building");
   const search = params.get("q");
 
   // Day boundaries are campus-local, not server-local — see `zonedInstant`.
@@ -92,6 +95,7 @@ export function filtersFromParams(params: URLSearchParams): LedgerFilters {
     if (date) filters.to = date;
   }
   if (kind === "OUT" || kind === "RETURN") filters.kind = kind;
+  if (building?.trim()) filters.building = building.trim();
   if (search?.trim()) filters.search = search.trim();
 
   return filters;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 import {
@@ -9,7 +9,7 @@ import {
   returnCart,
   undoTransaction,
 } from "@/lib/actions";
-import type { OpenCheckout } from "@/lib/queries";
+import type { AvailableCart, OpenCheckout } from "@/lib/queries";
 import { formatDuration, minutesSince } from "@/lib/time";
 
 type Flash = {
@@ -36,19 +36,42 @@ const FLASH_MS = 9000;
  * The desk's only required control. A badge scan lands here and the ledger
  * decides what it means — an open checkout makes it a return, anything else
  * opens a checkout form. Staff never pick a mode.
+ *
+ * `availableCarts` is a server-rendered snapshot, refreshed by `LiveRefresh`.
+ * It drives the cart picker; it is not the guarantee that a cart is free — the
+ * partial unique index is, and `checkoutCart` still reports the collision.
  */
-export function ScanConsole() {
+export function ScanConsole({
+  availableCarts,
+  building,
+}: {
+  availableCarts: AvailableCart[];
+  building?: string;
+}) {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>({ kind: "scan" });
   const [flash, setFlash] = useState<Flash | null>(null);
+  const [cartError, setCartError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   const scanRef = useRef<HTMLInputElement>(null);
   const cartRef = useRef<HTMLInputElement>(null);
 
+  // Carts staged at the filtered building come first — that's what this desk
+  // is handing out — but nothing is hidden, because a cart does wander.
+  const pickable = useMemo(() => {
+    if (!building) return availableCarts;
+    const here = (cart: AvailableCart) =>
+      (cart.building ?? "").toLowerCase() === building.toLowerCase();
+    return [...availableCarts].sort(
+      (a, b) => Number(here(b)) - Number(here(a)),
+    );
+  }, [availableCarts, building]);
+
   // Keep the caret in the scan box: scanners type wherever focus happens to be,
   // and a scan that lands on the page body is a silently lost cart.
   useEffect(() => {
+    setCartError(null);
     if (mode.kind === "scan") scanRef.current?.focus();
     if (mode.kind === "checkout") cartRef.current?.focus();
   }, [mode]);
@@ -138,10 +161,27 @@ export function ScanConsole() {
   function handleCheckout(form: FormData) {
     if (mode.kind !== "checkout") return;
     const studentId = mode.studentId;
+    const cartNumber = String(form.get("cartNumber") ?? "").trim();
+
+    // Catch a typo before the round trip. The server still validates — this
+    // list is a snapshot and another desk may have taken the cart since.
+    const match = pickable.find(
+      (cart) => cart.number.toLowerCase() === cartNumber.toLowerCase(),
+    );
+    if (!match) {
+      setCartError(
+        availableCarts.length === 0
+          ? "No carts are available right now."
+          : `Cart "${cartNumber}" isn't on the available list — pick one from the menu.`,
+      );
+      cartRef.current?.focus();
+      return;
+    }
+    setCartError(null);
 
     startTransition(async () => {
       const result = await checkoutCart({
-        cartNumber: String(form.get("cartNumber") ?? ""),
+        cartNumber,
         studentId,
         studentName: String(form.get("studentName") ?? ""),
         phone: String(form.get("phone") ?? ""),
@@ -274,14 +314,43 @@ export function ScanConsole() {
             </div>
 
             <div className="grid gap-4 sm:grid-cols-3">
-              <Field label="Cart number" hint="Scannable">
+              <Field
+                label="Cart number"
+                hint={`${pickable.length} available`}
+              >
                 <input
                   ref={cartRef}
                   name="cartNumber"
+                  list="available-carts"
                   required
                   autoComplete="off"
-                  className="w-full rounded-md border border-stone-300 px-3 py-2 text-lg font-semibold focus:border-maroon-500 focus:outline-none focus:ring-2 focus:ring-maroon-300"
+                  placeholder="Pick or type"
+                  aria-invalid={cartError !== null}
+                  aria-describedby={cartError ? "cart-error" : undefined}
+                  onChange={() => cartError && setCartError(null)}
+                  className={`w-full rounded-md border px-3 py-2 text-lg font-semibold tabular-nums focus:outline-none focus:ring-2 ${
+                    cartError
+                      ? "border-red-500 focus:border-red-500 focus:ring-red-300"
+                      : "border-stone-300 focus:border-maroon-500 focus:ring-maroon-300"
+                  }`}
                 />
+                {/* A datalist keeps this a real text input: staff can still
+                    type "37" and hit Enter without touching the mouse, which
+                    a <select> would have taken away. */}
+                <datalist id="available-carts">
+                  {pickable.map((cart) => (
+                    <option
+                      key={cart.id}
+                      value={cart.number}
+                      label={cart.building ?? undefined}
+                    />
+                  ))}
+                </datalist>
+                {cartError && (
+                  <p id="cart-error" className="mt-1 text-xs font-medium text-red-600">
+                    {cartError}
+                  </p>
+                )}
               </Field>
               <Field label="Full name">
                 <input

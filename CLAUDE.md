@@ -60,9 +60,35 @@ focus. A barcode scanner types wherever focus happens to be, so a scan that
 lands on the page body is a cart that silently walked away. Any new dialog,
 toast, or autofocus elsewhere on `/` needs to hand focus back.
 
+**Filter state goes in the URL, not `useState`.** `LiveRefresh` calls
+`router.refresh()` every 15s, and a desk that has picked a building must still
+have it picked afterwards — plus it makes the view bookmarkable, which is how a
+single-building desk is meant to be set up. `BuildingFilter` renders links for
+this reason.
+
 **Scan handling normalizes aggressively.** `normalizeStudentId` strips every
 non-alphanumeric character because scanners bracket payloads with control
 characters. Compare IDs only after normalizing.
+
+**Only the student ID is scannable.** The cart number is picked from
+`listAvailableCarts()` via a datalist — don't turn it into a `<select>` (that
+takes the keyboard away from "type 37, Enter") and don't treat the list as
+authoritative. It's a 15-second-old snapshot; `checkoutCart` plus the partial
+unique index are what actually decide. See
+`docs/DECISIONS.md#cart-picker`.
+
+**Building is a tag on the cart, copied onto the transaction at check-out.**
+Never resolve a transaction's building by joining to `carts` — carts get moved
+between halls and that would rewrite history. `returnCart` carries the building
+forward from the OUT row it closes. And never scope a *return* by building:
+`findOpenCheckoutsForStudent` deliberately searches every hall, because a
+student can hand a cart back at any desk. See `docs/DECISIONS.md#buildings`.
+
+**Adding a column means three edits, not two.** `schema.ts`, the `CREATE TABLE`
+in `bootstrap.ts`, *and* an `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` in the
+same list for databases that already exist — then repoint `SCHEMA_PROBE` at the
+new column. The probe is what decides whether the DDL runs at all, so leaving it
+on an older column means deployed databases silently never get the migration.
 
 **Sample data is not production data.** `scripts/seed-sample.ts` is invented and
 must be cleared before real use. It truncates both tables, and refuses to run
