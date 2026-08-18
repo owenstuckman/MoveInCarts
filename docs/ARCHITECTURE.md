@@ -137,9 +137,10 @@ staff cannot put the desk into the wrong mode.
 
 ### Choosing a cart
 
-`listAvailableCarts()` returns active carts with no open checkout. It backs the
-datalist in `ScanConsole` and is refreshed by the same 15-second poll as the
-rest of the page.
+`listAvailableCarts()` returns active carts with no open checkout. It feeds the
+`Combobox` in `ScanConsole` — a text input with its own dropdown, shared with
+the building fields on `/carts` — and is refreshed by the same 15-second poll as
+the rest of the page.
 
 It is a snapshot, not a lock. Between render and submit another desk can take a
 cart, so `checkoutCart` still validates and the partial unique index still

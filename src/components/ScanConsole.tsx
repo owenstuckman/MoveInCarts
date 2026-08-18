@@ -12,6 +12,8 @@ import {
 import type { AvailableCart, OpenCheckout } from "@/lib/queries";
 import { formatDuration, minutesSince } from "@/lib/time";
 
+import { Combobox } from "./Combobox";
+
 type Flash = {
   tone: "out" | "in" | "error";
   title: string;
@@ -52,6 +54,7 @@ export function ScanConsole({
   const [mode, setMode] = useState<Mode>({ kind: "scan" });
   const [flash, setFlash] = useState<Flash | null>(null);
   const [cartError, setCartError] = useState<string | null>(null);
+  const [cartNumber, setCartNumber] = useState("");
   const [pending, startTransition] = useTransition();
 
   const scanRef = useRef<HTMLInputElement>(null);
@@ -68,10 +71,16 @@ export function ScanConsole({
     );
   }, [availableCarts, building]);
 
+  const cartOptions = useMemo(
+    () => pickable.map((cart) => ({ value: cart.number, hint: cart.building })),
+    [pickable],
+  );
+
   // Keep the caret in the scan box: scanners type wherever focus happens to be,
   // and a scan that lands on the page body is a silently lost cart.
   useEffect(() => {
     setCartError(null);
+    setCartNumber("");
     if (mode.kind === "scan") scanRef.current?.focus();
     if (mode.kind === "checkout") cartRef.current?.focus();
   }, [mode]);
@@ -318,34 +327,30 @@ export function ScanConsole({
                 label="Cart number"
                 hint={`${pickable.length} available`}
               >
-                <input
-                  ref={cartRef}
+                {/* A combobox, not a select: the dropdown is there to be
+                    seen and tapped, but "type 37, Enter" still works because
+                    Enter only picks a row once someone has arrowed onto one. */}
+                <Combobox
+                  inputRef={cartRef}
                   name="cartNumber"
-                  list="available-carts"
+                  value={cartNumber}
+                  onValueChange={(next) => {
+                    setCartNumber(next);
+                    if (cartError) setCartError(null);
+                  }}
+                  options={cartOptions}
+                  layout="grid"
+                  emptyText="No available cart matches that"
                   required
-                  autoComplete="off"
                   placeholder="Pick or type"
-                  aria-invalid={cartError !== null}
-                  aria-describedby={cartError ? "cart-error" : undefined}
-                  onChange={() => cartError && setCartError(null)}
-                  className={`w-full rounded-md border px-3 py-2 text-lg font-semibold tabular-nums focus:outline-none focus:ring-2 ${
+                  ariaInvalid={cartError !== null}
+                  ariaDescribedBy={cartError ? "cart-error" : undefined}
+                  className={`w-full rounded-md border py-2 pl-3 pr-8 text-lg font-semibold tabular-nums focus:outline-none focus:ring-2 ${
                     cartError
                       ? "border-red-500 focus:border-red-500 focus:ring-red-300"
                       : "border-stone-300 focus:border-maroon-500 focus:ring-maroon-300"
                   }`}
                 />
-                {/* A datalist keeps this a real text input: staff can still
-                    type "37" and hit Enter without touching the mouse, which
-                    a <select> would have taken away. */}
-                <datalist id="available-carts">
-                  {pickable.map((cart) => (
-                    <option
-                      key={cart.id}
-                      value={cart.number}
-                      label={cart.building ?? undefined}
-                    />
-                  ))}
-                </datalist>
                 {cartError && (
                   <p id="cart-error" className="mt-1 text-xs font-medium text-red-600">
                     {cartError}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 
 import {
@@ -14,6 +14,13 @@ import {
 import { parseCartSpec } from "@/lib/parse";
 import type { CartRow } from "@/lib/queries";
 import { formatDuration, minutesSince } from "@/lib/time";
+
+import { Combobox } from "./Combobox";
+
+/** Every building input on this page offers the same set of known halls. */
+function buildingOptions(buildings: string[]) {
+  return buildings.map((building) => ({ value: building }));
+}
 
 type Notice = { tone: "ok" | "error"; text: string } | null;
 
@@ -61,15 +68,6 @@ export function CartManager({
 
   return (
     <div className="space-y-6">
-      {/* One shared list of known buildings, referenced by every building
-          input on this page — the batch form, the bulk assigner, and each
-          row's inline editor. */}
-      <datalist id="known-buildings">
-        {buildings.map((building) => (
-          <option key={building} value={building} />
-        ))}
-      </datalist>
-
       {notice && (
         <div
           role="status"
@@ -84,7 +82,7 @@ export function CartManager({
       )}
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <BatchAdd pending={pending} onRun={run} />
+        <BatchAdd pending={pending} onRun={run} buildings={buildings} />
         <div className="space-y-4">
           <SingleAdd pending={pending} onRun={run} buildings={buildings} />
           <AssignBuilding pending={pending} onRun={run} buildings={buildings} />
@@ -154,7 +152,12 @@ export function CartManager({
                     {cart.number}
                   </span>
 
-                  <BuildingCell cart={cart} pending={pending} onRun={run} />
+                  <BuildingCell
+                    cart={cart}
+                    pending={pending}
+                    onRun={run}
+                    buildings={buildings}
+                  />
 
                   <span className="flex-1 text-sm">
                     {!cart.active ? (
@@ -225,7 +228,7 @@ export function CartManager({
 }
 
 /**
- * Inline building editor for one cart. A datalist rather than a select so an
+ * Inline building editor for one cart. A combobox rather than a select so an
  * unlisted hall can be typed straight in — the first cart tagged to a new
  * building is what creates that building.
  */
@@ -233,24 +236,34 @@ function BuildingCell({
   cart,
   pending,
   onRun,
+  buildings,
 }: {
   cart: CartRow;
   pending: boolean;
   onRun: (work: () => Promise<Notice>) => void;
+  buildings: string[];
 }) {
   const [value, setValue] = useState(cart.building ?? "");
   const [editing, setEditing] = useState(false);
+  // Picking from the menu commits, and so does the blur that follows it. The
+  // server value hasn't come back yet at that point, so remember what we sent
+  // rather than comparing against stale props.
+  const sent = useRef(cart.building ?? "");
 
   // The fleet list re-renders on the 15s poll; adopt server state unless this
   // row is the one being edited.
   useEffect(() => {
-    if (!editing) setValue(cart.building ?? "");
+    if (!editing) {
+      setValue(cart.building ?? "");
+      sent.current = cart.building ?? "";
+    }
   }, [cart.building, editing]);
 
-  function commit() {
+  function commit(raw: string) {
     setEditing(false);
-    const next = value.trim();
-    if (next === (cart.building ?? "")) return;
+    const next = raw.trim();
+    if (next === sent.current) return;
+    sent.current = next;
 
     onRun(async () => {
       const result = await setCartBuilding(cart.id, next);
@@ -266,25 +279,27 @@ function BuildingCell({
   }
 
   return (
-    <input
-      value={value}
-      list="known-buildings"
-      disabled={pending}
-      aria-label={`Building for cart ${cart.number}`}
-      placeholder="—"
-      onFocus={() => setEditing(true)}
-      onChange={(event) => setValue(event.target.value)}
-      onBlur={commit}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") event.currentTarget.blur();
-        if (event.key === "Escape") {
-          setValue(cart.building ?? "");
+    <div className="w-36">
+      <Combobox
+        value={value}
+        onValueChange={(next) => {
+          setEditing(true);
+          setValue(next);
+        }}
+        onCommit={commit}
+        onEscape={() => {
+          setValue(sent.current);
           setEditing(false);
-          event.currentTarget.blur();
-        }
-      }}
-        className="w-36 rounded border border-transparent px-2 py-1 text-sm text-stone-600 hover:border-stone-300 focus:border-maroon-500 focus:bg-white focus:outline-none disabled:opacity-50"
-    />
+          return true;
+        }}
+        options={buildingOptions(buildings)}
+        emptyText="Press Tab to use this as a new building"
+        disabled={pending}
+        ariaLabel={`Building for cart ${cart.number}`}
+        placeholder="—"
+        className="w-full rounded border border-transparent py-1 pl-2 pr-7 text-sm text-stone-600 hover:border-stone-300 focus:border-maroon-500 focus:bg-white focus:outline-none disabled:opacity-50"
+      />
+    </div>
   );
 }
 
@@ -324,12 +339,13 @@ function AssignBuilding({
           <span className="mb-1 block text-xs font-semibold uppercase text-stone-500">
             Building
           </span>
-          <input
+          <Combobox
             value={building}
-            list="known-buildings"
-            onChange={(event) => setBuilding(event.target.value)}
+            onValueChange={setBuilding}
+            options={buildingOptions(buildings)}
+            emptyText="New building — it's created on assign"
             placeholder="Pritchard Hall"
-            className="w-full min-w-32 rounded-md border border-stone-300 px-3 py-1.5 text-sm focus:border-maroon-500 focus:outline-none"
+            className="w-full min-w-32 rounded-md border border-stone-300 py-1.5 pl-3 pr-8 text-sm focus:border-maroon-500 focus:outline-none"
           />
         </label>
         <button
@@ -372,9 +388,11 @@ function AssignBuilding({
 function BatchAdd({
   pending,
   onRun,
+  buildings,
 }: {
   pending: boolean;
   onRun: (work: () => Promise<Notice>) => void;
+  buildings: string[];
 }) {
   const [spec, setSpec] = useState("");
   const [prefix, setPrefix] = useState("");
@@ -416,13 +434,16 @@ function BatchAdd({
           <span className="mb-1 block text-xs font-semibold uppercase text-stone-500">
             Building (optional)
           </span>
-          <input
-            value={building}
-            list="known-buildings"
-            onChange={(event) => setBuilding(event.target.value)}
-            placeholder="Pritchard Hall"
-            className="w-44 rounded-md border border-stone-300 px-3 py-1.5 text-sm focus:border-maroon-500 focus:outline-none"
-          />
+          <div className="w-44">
+            <Combobox
+              value={building}
+              onValueChange={setBuilding}
+              options={buildingOptions(buildings)}
+              emptyText="New building — it's created with the carts"
+              placeholder="Pritchard Hall"
+              className="w-full rounded-md border border-stone-300 py-1.5 pl-3 pr-8 text-sm focus:border-maroon-500 focus:outline-none"
+            />
+          </div>
         </label>
 
         <button
@@ -477,7 +498,10 @@ function SingleAdd({
   onRun: (work: () => Promise<Notice>) => void;
   buildings: string[];
 }) {
-  const defaultBuilding = buildings.length === 1 ? buildings[0] : "";
+  // One hall in the fleet means every new cart almost certainly belongs to it.
+  const [building, setBuilding] = useState(
+    buildings.length === 1 ? buildings[0] : "",
+  );
 
   return (
     <section className="rounded-xl border border-stone-200 bg-white p-5 shadow-sm">
@@ -508,13 +532,14 @@ function SingleAdd({
           placeholder="Cart number"
           className="w-full rounded-md border border-stone-300 px-3 py-2 focus:border-maroon-500 focus:outline-none"
         />
-        <input
+        <Combobox
           name="building"
-          list="known-buildings"
-          defaultValue={defaultBuilding}
-          autoComplete="off"
+          value={building}
+          onValueChange={setBuilding}
+          options={buildingOptions(buildings)}
+          emptyText="New building — it's created with the cart"
           placeholder="Building (optional)"
-          className="w-full rounded-md border border-stone-300 px-3 py-2 text-sm focus:border-maroon-500 focus:outline-none"
+          className="w-full rounded-md border border-stone-300 py-2 pl-3 pr-8 text-sm focus:border-maroon-500 focus:outline-none"
         />
         <input
           name="notes"

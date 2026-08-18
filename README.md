@@ -39,8 +39,8 @@ which decides what it means:
 | Student has been here before| Name and phone prefill too — staff just confirm  |
 
 Only the **student ID** is scanned. The **cart number is picked** from a list of
-what's genuinely available — a text box with a dropdown, so staff can open the
-menu or just type `37` and press Enter. Carts already out, retired, or not in
+what's genuinely available — a text box with a dropdown of tiles, so staff can
+tap a cart or just type `37` and press Enter. Carts already out, retired, or not in
 the fleet aren't offered. Name and phone are typed by hand.
 
 `Esc` resets to the scan box at any point.

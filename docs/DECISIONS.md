@@ -305,8 +305,8 @@ not a directory.
 ## The cart number is picked, the badge is scanned {#cart-picker}
 
 **Decision.** Student ID comes from the scanner. Cart number comes from a
-picker over the carts that are actually available — an `<input list=…>` bound
-to a `<datalist>`, not a `<select>`.
+picker over the carts that are actually available — `Combobox`, a text input
+with its own dropdown, not a `<select>`.
 
 **Why.** Only one of these two fields is on a barcode. Treating the cart number
 as free text meant staff could type a cart that was retired, already out, or
@@ -315,9 +315,18 @@ what's available removes the three most common errors from the common path.
 
 A `<select>` was rejected because it takes the keyboard away. With 120 carts,
 "type 37, press Enter" is the fast path and a dropdown that must be opened and
-scrolled is slower than what it replaced. A datalist keeps the input a real text
-field — type to filter, or open the menu — and shows each cart's building as the
-option label.
+scrolled is slower than what it replaced. The combobox keeps the input a real
+text field — type to filter, or open the menu — and tiles the carts as labelled
+squares with their building underneath.
+
+**Why not `<datalist>`.** That was the first implementation, and it failed the
+"can staff see the list" test. Browsers render a datalist as an autocomplete
+suggestion popup, not as part of the page: Chrome shows a thin unstyleable
+menu, Safari's is close to invisible, and none of it can be made to match a
+touch target on a tablet. `Combobox` costs ~250 lines of keyboard handling and
+in exchange the choices are visible, tappable, and theme-consistent. The one
+rule it inherits is the important one: nothing is highlighted until an arrow
+key says so, so a bare Enter still submits the form.
 
 **The list is a convenience, not the guarantee.** It's a server-rendered
 snapshot refreshed every 15 seconds, so another desk may take a cart between
@@ -325,9 +334,9 @@ render and submit. The partial unique index is still what decides, and
 `checkoutCart` still returns "Cart 14 is already checked out." The client-side
 check exists to catch typos without a round trip, not to enforce anything.
 
-**Cost.** Datalist rendering differs across browsers — Safari's is the weakest —
-and the list ships with the page, so a very large fleet would eventually want a
-searching combobox instead. At a few hundred carts it's nothing.
+**Cost.** The whole available list ships with the page and is filtered on the
+client, so a fleet in the thousands would want server-side search. At a few
+hundred carts it's nothing.
 
 ---
 
@@ -358,7 +367,7 @@ the board, the counts, and the ledger view narrow.
 
 **Cost.** Two spellings of the same hall are two buildings. `normalizeBuilding`
 collapses whitespace and comparison is case-insensitive, but "Pritchard" and
-"Pritchard Hall" will not merge themselves. The datalist of existing names is
+"Pritchard Hall" will not merge themselves. The combobox of existing names is
 the mitigation: staff pick rather than retype.
 
 ---

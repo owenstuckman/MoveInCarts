@@ -86,10 +86,15 @@ page body is a cart that silently walked away. Any new dialog, toast, or
 autofocus on `/` must hand focus back.
 
 **Only the student ID is scannable.** The cart number is picked from
-`listAvailableCarts()` via a datalist. Don't make it a `<select>` — that takes
-away "type 37, Enter" — and don't treat the list as authoritative. It's a
+`listAvailableCarts()` through `Combobox`. Don't make it a `<select>` — that
+takes away "type 37, Enter" — and don't treat the list as authoritative. It's a
 15-second-old snapshot; `checkoutCart` plus the partial unique index decide. See
 `docs/DECISIONS.md#cart-picker`.
+
+**`Combobox` must never swallow a bare Enter.** It highlights nothing until
+someone presses an arrow key, so Enter falls through to the form. Options
+`preventDefault` on mousedown so a click never moves focus out of the input —
+which is also what keeps the inline building editor's blur-commit honest.
 
 **Scan handling normalizes aggressively.** `normalizeStudentId` strips every
 non-alphanumeric character because scanners bracket payloads with control
