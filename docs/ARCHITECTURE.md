@@ -1,5 +1,16 @@
 # Architecture
 
+How the pieces fit together. For *why*, see [DECISIONS.md](DECISIONS.md); for
+running it, [OPERATIONS.md](OPERATIONS.md).
+
+- [The shape of the thing](#the-shape-of-the-thing)
+- [Data model](#data-model)
+- [Request flows](#request-flows)
+- [Rendering](#rendering)
+- [Database connection](#database-connection)
+- [File map](#file-map)
+- [A note on error handling](#a-note-on-error-handling)
+
 ## The shape of the thing
 
 ```
@@ -25,6 +36,29 @@ Two modules own all database access:
 Nothing else imports `@/db` directly. If a component needs data, it goes through
 one of those two files. This is what keeps the "one open checkout per cart"
 invariant enforceable in a single place.
+
+| `queries.ts` (reads) | Returns |
+| --- | --- |
+| `listOpenCheckouts(building?)` | What's out now, longest-out first |
+| `findOpenCheckoutsForStudent(id)` | One student's open carts — never building-scoped |
+| `lastKnownStudent(id)` | Name and phone for check-out prefill |
+| `listCarts()` | The fleet with current status folded in |
+| `listAvailableCarts()` | Active, un-checked-out carts — backs the picker |
+| `listBuildings()` | Distinct buildings in use, for the filters |
+| `getStats(building?)` | Available / out / retired / total |
+| `listTransactions(filters)` | The ledger; also backs the CSV |
+| `getOutTimestamps(ids)` | Check-out times, so RETURN rows can carry a duration |
+
+| `actions.ts` (writes) | Does |
+| --- | --- |
+| `resolveScan(raw)` | Decides what a badge scan means |
+| `checkoutCart(input)` | Writes the OUT row |
+| `returnCart(outId)` | Claims the checkout, writes the RETURN row |
+| `undoTransaction(id)` | Reverses the last action on a cart |
+| `addCart` / `addCartsBatch` | Fleet intake |
+| `setCartBuilding` / `assignBuilding` | Tag one cart, or a range |
+| `setCartActive` | Retire or restore |
+| `deleteCart` | Hard delete, refused once history exists |
 
 ## Data model
 
@@ -111,6 +145,20 @@ It is a snapshot, not a lock. Between render and submit another desk can take a
 cart, so `checkoutCart` still validates and the partial unique index still
 decides. The picker exists to keep typos and already-out carts off the common
 path — see [DECISIONS.md](DECISIONS.md#cart-picker).
+
+### Filtering by building
+
+`?building=Name` on `/` and `/transactions` is read server-side and passed into
+`listOpenCheckouts`, `getStats`, and `listTransactions`. It lives in the URL
+rather than component state so it survives `LiveRefresh`'s `router.refresh()`
+and can be bookmarked.
+
+Comparison is case-insensitive against `transactions.building` — the value
+stamped at check-out, not the cart's current tag. `listBuildings()` derives the
+menu from `carts.building`, so the filter offers exactly the halls in use.
+
+Returns are the deliberate exception: `findOpenCheckoutsForStudent` never
+applies the filter. See [DECISIONS.md](DECISIONS.md#buildings).
 
 ### A return
 

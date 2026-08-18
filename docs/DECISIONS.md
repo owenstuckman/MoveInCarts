@@ -4,6 +4,41 @@ Why the code looks the way it does. Each entry states the decision, the reason,
 and what it costs — the cost matters most, because that's what a future change
 has to weigh.
 
+**Data model**
+
+- [The ledger is the source of truth](#the-ledger-is-the-source-of-truth)
+- [No `status` column on carts](#no-status-column-on-carts)
+- [The `closed` flag exists to make a constraint possible](#the-closed-flag-exists-to-make-a-constraint-possible)
+- [No students table](#no-students-table)
+- [Buildings are a tag on the cart, stamped onto the transaction](#buildings)
+
+**Desk workflow**
+
+- [One scan box, no mode switch](#one-scan-box-no-mode-switch)
+- [The cart number is picked, the badge is scanned](#cart-picker)
+- [Focus is managed aggressively](#focus-is-managed-aggressively)
+- [Undo, not an admin edit screen](#undo-not-an-admin-edit-screen)
+- [Batch entry parses ranges, with a live preview](#batch-entry-parses-ranges-with-a-live-preview)
+- [Deletion is refused once a cart has history](#deletion-is-refused-once-a-cart-has-history)
+
+**Data access and writes**
+
+- [No interactive transactions](#no-interactive-transactions)
+- [Server Actions instead of an API](#server-actions-instead-of-an-api)
+- [Actions return results, they don't throw](#actions-return-results-they-dont-throw)
+
+**Infrastructure**
+
+- [Postgres both places, two drivers](#postgres-both-places-two-drivers)
+- [A deployment without `DATABASE_URL` fails loudly](#fail-fast-on-missing-database-url)
+- [No migration tool](#no-migration-tool)
+- [Polling, not realtime](#polling-not-realtime)
+
+**Presentation**
+
+- [Displayed times are pinned to one timezone](#pinned-display-timezone)
+- [Virginia Tech palette as design tokens](#virginia-tech-palette-as-design-tokens)
+
 ---
 
 ## One scan box, no mode switch
@@ -237,13 +272,12 @@ the `CREATE TABLE` and once as an `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`.
 If this ever outgrows two tables, adopt drizzle-kit and generate the initial
 migration from `schema.ts`.
 
-The `building` columns were the first change to land this way, and they exposed
-a trap worth writing down: the cold-start probe originally asked only whether
-the `transactions` table existed, so an already-deployed database skipped the
-DDL loop entirely and never received the `ALTER`s. Every query naming the new
-column then failed. `SCHEMA_PROBE` now checks for the **most recently added
-column** instead. Point it at the newest column whenever one is added — that is
-the entire migration mechanism, and it is one line.
+**The trap the `building` columns exposed.** The cold-start probe originally
+asked only whether the `transactions` table existed. An already-deployed
+database therefore passed it, skipped the DDL loop entirely, and never received
+the `ALTER`s — while the code queried columns that weren't there. `SCHEMA_PROBE`
+now checks for the *most recently added column* instead. Repoint it whenever a
+column is added; that one line is the entire migration mechanism.
 
 ---
 
