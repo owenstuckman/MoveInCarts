@@ -71,12 +71,28 @@ export type CheckoutInput = {
   studentId: string;
   studentName: string;
   phone: string;
+  /**
+   * Set when staff explicitly chose "add this cart" at the desk. Creation is
+   * never implicit: a cart number is short and typed under pressure, and a
+   * typo that silently joins the fleet is only ever found in the CSV.
+   * `building` is the hall the desk is filtered to, or null when it isn't.
+   * See `docs/DECISIONS.md#new-cart-at-checkout`.
+   */
+  newCart?: { building: string | null };
 };
 
 /** Writes the OUT row that puts a cart in a student's hands. */
 export async function checkoutCart(
   input: CheckoutInput,
-): Promise<ActionResult<{ cartNumber: string; transactionId: number }>> {
+): Promise<
+  ActionResult<{
+    cartNumber: string;
+    transactionId: number;
+    /** True when this call added the cart to the fleet on the way through. */
+    created: boolean;
+    building: string | null;
+  }>
+> {
   const cartNumber = normalizeCartNumber(input.cartNumber);
   const studentId = normalizeStudentId(input.studentId);
   const studentName = input.studentName.trim();
@@ -90,11 +106,35 @@ export async function checkoutCart(
   }
 
   const db = await getDb();
-  const [cart] = await db
-    .select()
-    .from(carts)
-    .where(sql`lower(${carts.number}) = ${cartNumber.toLowerCase()}`)
-    .limit(1);
+  const find = async () =>
+    (
+      await db
+        .select()
+        .from(carts)
+        .where(sql`lower(${carts.number}) = ${cartNumber.toLowerCase()}`)
+        .limit(1)
+    )[0];
+
+  let cart = await find();
+  let created = false;
+
+  if (!cart && input.newCart) {
+    try {
+      [cart] = await db
+        .insert(carts)
+        .values({
+          number: cartNumber,
+          building: normalizeBuilding(input.newCart.building),
+        })
+        .returning();
+      created = true;
+    } catch (error) {
+      // Another desk created the same number a moment ago. Not a failure —
+      // read theirs and check it out, exactly as if it had always been there.
+      if (!isUniqueViolation(error)) throw error;
+      cart = await find();
+    }
+  }
 
   if (!cart) {
     return {
@@ -102,6 +142,8 @@ export async function checkoutCart(
       error: `Cart "${cartNumber}" isn't in the system. Add it under Carts first.`,
     };
   }
+  // A retired cart was retired for a reason, so finding one here ends the
+  // check-out rather than quietly bringing it back into service.
   if (!cart.active) {
     return { ok: false, error: `Cart ${cart.number} is retired.` };
   }
@@ -124,7 +166,12 @@ export async function checkoutCart(
     refresh();
     return {
       ok: true,
-      data: { cartNumber: cart.number, transactionId: row.id },
+      data: {
+        cartNumber: cart.number,
+        transactionId: row.id,
+        created,
+        building: cart.building,
+      },
     };
   } catch (error) {
     // The partial unique index rejected a second open checkout for this cart.

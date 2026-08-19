@@ -375,6 +375,97 @@ async function main() {
     parsed,
   );
 
+  // Last, because it adds carts and transactions that the counts above pin.
+  console.log("\nAdding a cart from the desk");
+  const notOffered = await checkoutCart({
+    cartNumber: "701",
+    studentId: "906700001",
+    studentName: "Unlisted Cart",
+    phone: "5405550701",
+  });
+  check(
+    "an unknown cart is still refused without an explicit newCart",
+    !notOffered.ok && /Add it under Carts first/.test(notOffered.error),
+    notOffered,
+  );
+
+  const bornAtDesk = await checkoutCart({
+    cartNumber: "701",
+    studentId: "906700001",
+    studentName: "Unlisted Cart",
+    phone: "5405550701",
+    newCart: { building: "Lee Hall" },
+  });
+  check(
+    "confirming adds the cart and checks it out in one call",
+    bornAtDesk.ok && bornAtDesk.data.created && bornAtDesk.data.cartNumber === "701",
+    bornAtDesk,
+  );
+  check(
+    "the new cart is tagged with the desk's building filter",
+    (await listCarts()).find((c) => c.number === "701")?.building === "Lee Hall",
+    (await listCarts()).find((c) => c.number === "701"),
+  );
+  check(
+    "the check-out records that building too",
+    (await listOpenCheckouts()).find((c) => c.cartNumber === "701")?.building ===
+      "Lee Hall",
+    (await listOpenCheckouts()).find((c) => c.cartNumber === "701"),
+  );
+
+  const unfiltered = await checkoutCart({
+    cartNumber: "702",
+    studentId: "906700002",
+    studentName: "No Filter",
+    phone: "5405550702",
+    newCart: { building: null },
+  });
+  check(
+    "the unfiltered desk leaves the new cart untagged",
+    unfiltered.ok &&
+      unfiltered.data.building === null &&
+      (await listCarts()).find((c) => c.number === "702")?.building === null,
+    unfiltered,
+  );
+
+  // Two desks confirming the same new number: the second insert loses the
+  // unique index and must fall through to the ordinary collision message.
+  const raced = await checkoutCart({
+    cartNumber: "701",
+    studentId: "906700003",
+    studentName: "Second Desk",
+    phone: "5405550703",
+    newCart: { building: "Pritchard Hall" },
+  });
+  check(
+    "creating a number that already exists reports the collision, not a crash",
+    !raced.ok && /already checked out/.test(raced.error),
+    raced,
+  );
+  check(
+    "and it does not duplicate the cart",
+    (await listCarts()).filter((c) => c.number === "701").length === 1,
+  );
+
+  const retiredCart = (await listCarts()).find((c) => c.number === "30")!;
+  const revive = await checkoutCart({
+    cartNumber: "30",
+    studentId: "906700004",
+    studentName: "Retired Cart",
+    phone: "5405550704",
+    newCart: { building: "Lee Hall" },
+  });
+  check(
+    "confirming never resurrects a retired cart",
+    !revive.ok && /retired/.test(revive.error),
+    revive,
+  );
+  check(
+    "and never retags it",
+    (await listCarts()).find((c) => c.id === retiredCart.id)?.building ===
+      retiredCart.building,
+  );
+
   console.log(
     failures === 0
       ? "\nAll checks passed.\n"

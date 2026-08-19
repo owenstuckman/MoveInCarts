@@ -52,7 +52,7 @@ invariant enforceable in a single place.
 | `actions.ts` (writes) | Does |
 | --- | --- |
 | `resolveScan(raw)` | Decides what a badge scan means |
-| `checkoutCart(input)` | Writes the OUT row |
+| `checkoutCart(input)` | Writes the OUT row; creates the cart first when `input.newCart` says so |
 | `returnCart(outId)` | Claims the checkout, writes the RETURN row |
 | `undoTransaction(id)` | Reverses the last action on a cart |
 | `addCart` / `addCartsBatch` | Fleet intake |
@@ -146,6 +146,20 @@ It is a snapshot, not a lock. Between render and submit another desk can take a
 cart, so `checkoutCart` still validates and the partial unique index still
 decides. The picker exists to keep typos and already-out carts off the common
 path — see [DECISIONS.md](DECISIONS.md#cart-picker).
+
+A cart that isn't in the list at all can be added without leaving the desk. The
+combobox offers a final *Add cart 41 to Pritchard Hall* row; choosing it sets
+`newCart: { building }` on the `checkoutCart` call, and the action inserts the
+cart and the OUT row in the same request. The building is the desk's current
+`?building=` filter, or `null` when unfiltered.
+
+Three things hold that path together. Creation is opt-in — `ScanConsole` tracks
+the exact number staff confirmed, so editing the field afterwards disarms it and
+a bare Enter still fails. An existing cart always wins: if the number turns out
+to exist, retired or already out, the action uses that row and returns the
+ordinary message. And a `23505` on `carts.number` — two desks confirming the
+same number — is caught, re-read, and carried into the normal check-out path.
+See [DECISIONS.md](DECISIONS.md#new-cart-at-checkout).
 
 ### Filtering by building
 

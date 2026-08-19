@@ -42,6 +42,8 @@ export function Combobox({
   autoFocus,
   onCommit,
   onEscape,
+  onCreate,
+  createLabel,
 }: {
   options: ComboboxOption[];
   value: string;
@@ -64,6 +66,13 @@ export function Combobox({
   onCommit?: (value: string) => void;
   /** Fired on Escape. Return true if you handled it (stops it bubbling). */
   onEscape?: () => boolean | void;
+  /**
+   * Supplying this adds a final row that creates whatever was typed. It has to
+   * be chosen deliberately — typing a value that matches nothing and pressing
+   * Enter does not create it. See `docs/DECISIONS.md#new-cart-at-checkout`.
+   */
+  onCreate?: (value: string) => void;
+  createLabel?: (value: string) => string;
 }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
@@ -86,10 +95,17 @@ export function Combobox({
     );
   }, [options, value]);
 
+  // The create row sits after the matches, so it is just the last index.
+  const canCreate =
+    onCreate !== undefined &&
+    value.trim() !== "" &&
+    !options.some((o) => o.value.toLowerCase() === value.trim().toLowerCase());
+  const rowCount = matches.length + (canCreate ? 1 : 0);
+
   // A narrowing list can leave the highlight past the end of it.
   useEffect(() => {
-    setActive((current) => (current >= matches.length ? -1 : current));
-  }, [matches.length]);
+    setActive((current) => (current >= rowCount ? -1 : current));
+  }, [rowCount]);
 
   useEffect(() => {
     if (active < 0) return;
@@ -106,20 +122,27 @@ export function Combobox({
     onCommit?.(option.value);
   }
 
+  function create() {
+    setOpen(false);
+    setActive(-1);
+    input.current?.focus();
+    onCreate?.(value.trim());
+  }
+
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       if (!open) {
         setOpen(true);
-        setActive(event.key === "ArrowDown" ? 0 : matches.length - 1);
+        setActive(event.key === "ArrowDown" ? 0 : rowCount - 1);
         return;
       }
       const step = event.key === "ArrowDown" ? 1 : -1;
       setActive((current) => {
-        if (matches.length === 0) return -1;
+        if (rowCount === 0) return -1;
         const next = current + step;
-        if (next < 0) return matches.length - 1;
-        if (next >= matches.length) return 0;
+        if (next < 0) return rowCount - 1;
+        if (next >= rowCount) return 0;
         return next;
       });
       return;
@@ -128,9 +151,10 @@ export function Combobox({
     if (event.key === "Enter") {
       // Only intercept Enter when someone has arrowed onto a row. Otherwise it
       // belongs to the form — "type the number, hit Enter" must stay intact.
-      if (open && active >= 0 && matches[active]) {
+      if (open && active >= 0 && active < rowCount) {
         event.preventDefault();
-        choose(matches[active]);
+        if (active === matches.length) create();
+        else choose(matches[active]);
       }
       return;
     }
@@ -225,11 +249,13 @@ export function Combobox({
           role="listbox"
           className="absolute left-0 top-full z-30 mt-1 max-h-64 w-full min-w-56 overflow-y-auto rounded-md border border-stone-300 bg-white p-1.5 shadow-lg"
         >
-          {matches.length === 0 ? (
+          {rowCount === 0 ? (
             <p className="px-2 py-3 text-center text-sm text-stone-500">
               {emptyText}
             </p>
           ) : (
+            <>
+            {matches.length > 0 && (
             <div
               className={
                 layout === "grid"
@@ -294,6 +320,33 @@ export function Combobox({
                 );
               })}
             </div>
+            )}
+            {canCreate && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-index={matches.length}
+                id={`${listId}-${matches.length}`}
+                role="option"
+                aria-selected={false}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={create}
+                onMouseEnter={() => setActive(matches.length)}
+                className={`mt-1 flex w-full items-center gap-2 rounded border border-dashed px-2.5 py-2 text-left text-sm transition ${
+                  active === matches.length
+                    ? "border-maroon-500 bg-maroon-50 text-maroon-700"
+                    : "border-stone-300 text-stone-600 hover:bg-stone-100"
+                }`}
+              >
+                <span aria-hidden className="text-base leading-none">+</span>
+                <span>
+                  {createLabel
+                    ? createLabel(value.trim())
+                    : `Add "${value.trim()}"`}
+                </span>
+              </button>
+            )}
+            </>
           )}
         </div>
       )}

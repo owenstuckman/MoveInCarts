@@ -121,6 +121,9 @@ check-outs use the new tag.
     press Enter, or open the menu. A cart that's out, retired, or unknown won't
     be offered and won't be accepted.
   - With a building selected, that hall's carts sort to the top.
+  - **A cart that isn't in the fleet:** type its number and pick the
+    **Add cart 41 to Pritchard Hall** row at the bottom of the menu. It's added
+    and checked out in one step — no trip to the Carts page.
 - **Return:** student scans → done. The banner confirms which cart and how long
   it was out.
 - **Two carts out:** the scan shows both — tap the one coming back.
@@ -143,6 +146,11 @@ desk's view directly and survives reloads and the 15-second refresh.
 **Returns are never filtered.** A badge scan searches every building, so a
 student who took a cart from one hall can hand it back at another desk and it
 still closes correctly.
+
+**The filter also decides where new carts land.** A cart added from the
+check-out form is tagged with the hall the desk is filtered to. On the
+unfiltered view it's added with no building — fine, and fixable later under
+Carts. This is the main reason to work from a bookmarked building URL.
 
 ## Multiple desks
 
@@ -209,7 +217,10 @@ nothing and it's a backup.
 | --- | --- | --- |
 | Scans do nothing | Scanner isn't sending Enter, or focus is elsewhere | Add a CR suffix; click the scan box |
 | "Cart 14 isn't in the system" | Never added, or a prefix/padding difference | Add it under Carts; check `007` vs `7` |
-| A cart isn't in the check-out list | Already out, retired, or not in the fleet | Check its row under Carts |
+| A cart isn't in the check-out list | Already out, retired, or not in the fleet | Check its row under Carts, or use the **Add cart** row to add it on the spot |
+| Pressing Enter says "isn't on the available list" | The number matches nothing, and adding it hasn't been confirmed | Pick the **Add cart …** row from the menu if it's a real cart, otherwise fix the number |
+| A cart added at the desk has no building | The desk was on the unfiltered view | Tag it under Carts; past trips keep the building they were recorded with |
+| A cart appeared in the fleet that nobody recognises | Someone confirmed **Add cart** on a mis-typed number | Retire it under Carts — delete only works if it has no history |
 | "Cart 14 is already checked out" | It's genuinely out, possibly from another desk | Return it from the Out now board first |
 | "That cart was already returned" | Double scan, or another desk got there first | Nothing to do — it's returned |
 | A cart is on the rack but shows as out | Taken back without a scan | Press **Return** on its row |

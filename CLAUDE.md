@@ -91,6 +91,12 @@ takes away "type 37, Enter" — and don't treat the list as authoritative. It's 
 15-second-old snapshot; `checkoutCart` plus the partial unique index decide. See
 `docs/DECISIONS.md#cart-picker`.
 
+**Creating a cart at the desk is opt-in.** `checkoutCart`'s `newCart` field is
+set only when staff pick the combobox's "Add cart …" row for that exact number.
+Never infer it from "the typed value matched nothing" — cart numbers are short
+and mistyped, and a silent create is a phantom cart discovered in September. The
+new cart's building comes from the page's `?building=` filter, or null.
+
 **`Combobox` must never swallow a bare Enter.** It highlights nothing until
 someone presses an arrow key, so Enter falls through to the form. Options
 `preventDefault` on mousedown so a click never moves focus out of the input —

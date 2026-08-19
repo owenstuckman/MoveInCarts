@@ -40,7 +40,9 @@ which decides what it means:
 
 Only the **student ID** is scanned. The **cart number is picked** from a list of
 what's genuinely available — a text box with a dropdown of tiles, so staff can
-tap a cart or just type `37` and press Enter. Carts already out, retired, or not in
+tap a cart or just type `37` and press Enter. A cart that isn't in the fleet yet
+can be added from that same dropdown, tagged with whichever building the desk is
+filtered to. Carts already out, retired, or not in
 the fleet aren't offered. Name and phone are typed by hand.
 
 `Esc` resets to the scan box at any point.
@@ -70,7 +72,9 @@ appears on the desk and on Transactions, narrowing the counts, the out-now
 board, and the ledger.
 
 The filter lives in the URL, so a desk working one hall can bookmark
-`/?building=Pritchard%20Hall`.
+`/?building=Pritchard%20Hall`. It also decides where a cart added at the desk
+lands: filtered to Pritchard, a new cart is tagged Pritchard; unfiltered, it's
+left untagged.
 
 Two deliberate limits:
 

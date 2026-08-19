@@ -16,6 +16,7 @@ has to weigh.
 
 - [One scan box, no mode switch](#one-scan-box-no-mode-switch)
 - [The cart number is picked, the badge is scanned](#cart-picker)
+- [A missing cart can be created from the check-out form](#new-cart-at-checkout)
 - [Focus is managed aggressively](#focus-is-managed-aggressively)
 - [Undo, not an admin edit screen](#undo-not-an-admin-edit-screen)
 - [Batch entry parses ranges, with a live preview](#batch-entry-parses-ranges-with-a-live-preview)
@@ -404,6 +405,62 @@ Genuine faults (a dead database) still throw and hit the boundary.
 
 The error strings are written as instructions rather than diagnostics, because a
 student staffer at 7am is the reader.
+
+---
+
+## A missing cart can be created from the check-out form {#new-cart-at-checkout}
+
+**Decision.** When the number typed into the check-out form matches no
+available cart, the dropdown offers one extra row — *Add cart 41 to Pritchard
+Hall*. Choosing it creates the cart and checks it out in a single
+`checkoutCart` call. The new cart is tagged with the **building currently being
+filtered on**, or left untagged in the unfiltered view.
+
+**Why.** Carts turn up mid-shift that aren't in the fleet — a hall finds three
+more in a stairwell, or a sticker is unreadable and the cart gets renumbered on
+the spot. The old answer was "open `/carts`, add it, come back", which means
+leaving a student standing at the desk while someone navigates away from the
+scan box. The cart is already in the student's hands; refusing to record that
+doesn't stop it happening, it just stops the ledger knowing.
+
+Taking the building from the active filter rather than asking is the whole
+point. A desk working Pritchard has `?building=Pritchard%20Hall` in its URL all
+shift; that is already the answer to "which hall is this cart at", and asking
+again is a field nobody would read. The unfiltered view has no answer to give,
+so it leaves the cart untagged — a normal state, and fixable later on `/carts`.
+
+**Creation is opt-in, and that's deliberate.** A bare Enter on an unmatched
+number still fails with "isn't on the available list". Only picking the create
+row — by click or by arrowing onto it — arms the creation. Cart numbers are
+short and typed under time pressure, so an implicit "create whatever was typed"
+turns every typo into a permanent fleet member that nobody discovers until the
+CSV is being read in September.
+
+**One call, not two.** `checkoutCart` grew a `newCart` field rather than having
+the client call `addCart` and then `checkoutCart`. Two calls can half-succeed:
+the cart gets created, the checkout fails on a collision, and the desk is left
+with a phantom cart and a queue. One action means the cart is only ever created
+on the path that is about to use it.
+
+**An existing cart always wins.** If the number turns out to exist after all —
+retired, or checked out at another desk between the page rendering and the
+submit — the server uses that cart and returns the ordinary message ("Cart 41
+is retired", "Cart 41 is already checked out"). Creation fills a genuine gap; it
+never overwrites, and it never resurrects a retired cart, because a retired cart
+was retired for a reason.
+
+**Two desks creating cart 41 at once** is a unique violation on `carts.number`,
+which the insert catches and answers by re-reading the row and carrying on into
+the normal checkout path. There is no interactive transaction to lean on (see
+[No interactive transactions](#no-interactive-transactions)), so this is the
+same catch-and-reconcile pattern `returnCart` uses.
+
+**Cost.** The desk can now grow the fleet, so a mis-typed number that someone
+confirms is a real cart in the database rather than an error message. Two
+mitigations: the create row spells out the number and the hall it's about to
+use, and `/carts` shows the whole fleet with the untagged count called out, so a
+stray cart is visible rather than buried. The alternative — making staff leave
+the desk — was worse.
 
 ---
 

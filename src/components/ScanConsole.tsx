@@ -55,6 +55,9 @@ export function ScanConsole({
   const [flash, setFlash] = useState<Flash | null>(null);
   const [cartError, setCartError] = useState<string | null>(null);
   const [cartNumber, setCartNumber] = useState("");
+  // The exact number staff confirmed adding to the fleet. Held as a value, not
+  // a flag, so editing the field afterwards disarms it on its own.
+  const [pendingNew, setPendingNew] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   const scanRef = useRef<HTMLInputElement>(null);
@@ -81,6 +84,7 @@ export function ScanConsole({
   useEffect(() => {
     setCartError(null);
     setCartNumber("");
+    setPendingNew(null);
     if (mode.kind === "scan") scanRef.current?.focus();
     if (mode.kind === "checkout") cartRef.current?.focus();
   }, [mode]);
@@ -174,14 +178,16 @@ export function ScanConsole({
 
     // Catch a typo before the round trip. The server still validates — this
     // list is a snapshot and another desk may have taken the cart since.
+    // Adding a cart to the fleet only happens when staff picked the "Add cart"
+    // row for this exact number — never as a side effect of a typo.
+    const creating = pendingNew !== null && pendingNew === cartNumber;
+
     const match = pickable.find(
       (cart) => cart.number.toLowerCase() === cartNumber.toLowerCase(),
     );
-    if (!match) {
+    if (!match && !creating) {
       setCartError(
-        availableCarts.length === 0
-          ? "No carts are available right now."
-          : `Cart "${cartNumber}" isn't on the available list — pick one from the menu.`,
+        `Cart "${cartNumber}" isn't on the available list — pick one from the menu, or choose "Add cart ${cartNumber}" to put it in the fleet.`,
       );
       cartRef.current?.focus();
       return;
@@ -194,6 +200,9 @@ export function ScanConsole({
         studentId,
         studentName: String(form.get("studentName") ?? ""),
         phone: String(form.get("phone") ?? ""),
+        // The desk's current building filter is the answer to "which hall is
+        // this cart at" — see docs/DECISIONS.md#new-cart-at-checkout.
+        newCart: creating ? { building: building ?? null } : undefined,
       });
 
       if (!result.ok) {
@@ -203,8 +212,16 @@ export function ScanConsole({
 
       done({
         tone: "out",
-        title: `Cart ${result.data.cartNumber} checked out`,
-        detail: `${form.get("studentName")} · ${studentId}`,
+        title: result.data.created
+          ? `Cart ${result.data.cartNumber} added and checked out`
+          : `Cart ${result.data.cartNumber} checked out`,
+        detail: result.data.created
+          ? `${form.get("studentName")} · ${studentId} · new cart, ${
+              result.data.building
+                ? `tagged ${result.data.building}`
+                : "no building"
+            }`
+          : `${form.get("studentName")} · ${studentId}`,
         undoId: result.data.transactionId,
       });
     });
@@ -341,6 +358,16 @@ export function ScanConsole({
                   options={cartOptions}
                   layout="grid"
                   emptyText="No available cart matches that"
+                  onCreate={(next) => {
+                    setCartNumber(next);
+                    setPendingNew(next);
+                    setCartError(null);
+                  }}
+                  createLabel={(next) =>
+                    building
+                      ? `Add cart ${next} to ${building}`
+                      : `Add cart ${next} — no building`
+                  }
                   required
                   placeholder="Pick or type"
                   ariaInvalid={cartError !== null}
@@ -354,6 +381,12 @@ export function ScanConsole({
                 {cartError && (
                   <p id="cart-error" className="mt-1 text-xs font-medium text-red-600">
                     {cartError}
+                  </p>
+                )}
+                {!cartError && pendingNew === cartNumber && cartNumber && (
+                  <p className="mt-1 text-xs font-medium text-orange-dark">
+                    New cart — will be added to the fleet
+                    {building ? ` as ${building}` : " with no building"}.
                   </p>
                 )}
               </Field>
